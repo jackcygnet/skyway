@@ -6,7 +6,7 @@ import * as model from '../model.js';
 import * as sync from '../sync.js';
 import { ui, toast } from '../main.js';
 import {
-  h, fmtDate, fmtDay, plural, matchesQuery, describeCadence, firstName, safeUrl, fmtBirthday, ymdOf
+  h, fmtDate, fmtDay, plural, matchesQuery, describeCadence, firstName, safeUrl, fmtBirthday, ymdOf, sourceLabel, oneDrivePath
 } from '../util.js';
 import { icon, typeIcon } from '../icons.js';
 import * as actions from '../actions.js';
@@ -106,12 +106,19 @@ function groupOthers(i) {
     .map((x) => model.getLive('Contacts', x.contactId)).filter(Boolean);
 }
 
-/** For an email: who wrote, and where Skyway read it (Gmail, Outlook). */
+/** For an email: who wrote, and where Skyway read it (Gmail, St. Thomas). */
 function emailWords(i, c) {
   if (i.type !== 'Email') return '';
   const who = firstName(c && c.name) || 'them';
   const dir = i.direction === 'Inbound' ? 'from ' + who : (i.direction === 'Outbound' ? 'to ' + who : 'with ' + who + ' on it');
-  return 'Email ' + dir + (i.source === 'Gmail' || i.source === 'Outlook' ? ' · ' + i.source : '');
+  return 'Email ' + dir + (i.source === 'Gmail' || i.source === 'Outlook' ? ' · ' + sourceLabel(i.source) : '');
+}
+
+/** The saved copy of a St. Thomas email, in OneDrive. A web page can't open it, so this copies its path. */
+function copyButton(i) {
+  if (!i.backupPath) return '';
+  return h`<button type="button" class="ext" data-act="copy-path" data-path="${i.backupPath}"
+    title="Copies where the saved email is. On your desktop, paste it into Windows+R to open it.">${icon('copy', 14)}Copy file path</button>`;
 }
 
 function replyButtons(i) {
@@ -143,8 +150,9 @@ function historyEntry(i, c) {
         ${i.replyStatus && i.replyStatus !== 'Unsure' ? chip(i.replyStatus, i.replyStatus === 'Reply owed' && model.replyOwedShows(i) ? 'late' : 'quiet') : ''}
         ${i.countsAsCheckIn === false && i.replyStatus !== 'Reply owed' && i.replyStatus !== 'Unsure' ? chip('Not a check-in', 'quiet') : ''}
         ${replyButtons(i)}
-        ${link ? h`<a class="ext" href="${link}" target="_blank" rel="noopener">Open ${i.type === 'Email' ? 'email' : 'link'}${icon('external', 14)}</a>` : ''}
-        <a class="ext" href="#/log?iid=${i.id}">Edit</a>
+        ${link ? h`<a class="ext" href="${link}" target="_blank" rel="noopener">Open ${i.type === 'Email' ? 'email' : (i.source === 'Calendar' ? 'meeting link' : 'link')}${icon('external', 14)}</a>` : ''}
+        ${copyButton(i)}
+        <a class="ext" href="#/log?iid=${i.id}">${i.source === 'Calendar' && !i.notes ? 'Add notes' : 'Edit'}</a>
       </div>
     </div>
   </article>`;
@@ -428,6 +436,15 @@ const sharedActs = {
     if (!c) return;
     await actions.endSnooze(c);
     toast('Snooze ended. ' + firstName(c.name) + ' shows as due again.');
+  },
+  async 'copy-path'(el) {
+    const path = oneDrivePath(el.dataset.path);
+    try {
+      await navigator.clipboard.writeText(path);
+      toast('Copied. On your desktop, press Windows+R, paste and press Enter to open the email.', { ms: 7000 });
+    } catch (err) {
+      toast('It’s saved in OneDrive at ' + path, { ms: 9000 });
+    }
   },
   async 'reply-status'(el) {
     const undo = await actions.setReplyStatus(el.dataset.id, el.dataset.status);

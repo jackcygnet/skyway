@@ -175,9 +175,19 @@ async function save() {
     direction: draft.type === 'Email' ? (draft.direction || (draft.blankDirection ? '' : 'Outbound')) : ''
   };
   let firstInteractionId = '';
+  let sharedWith = 0;
   if (draft.iid) {
     items.push({ t: 'Interactions', r: Object.assign({ id: draft.iid }, fields) });
     firstInteractionId = draft.iid;
+    // One meeting or email with several people: notes go on everyone's entry that had the same notes.
+    const it = model.getLive('Interactions', draft.iid);
+    if (it && it.groupId && fields.notes !== String(it.notes || '').trim()) {
+      model.live('Interactions').filter((x) => x.groupId === it.groupId && x.id !== it.id &&
+        String(x.notes || '').trim() === String(it.notes || '').trim()).forEach((x) => {
+        items.push({ t: 'Interactions', r: { id: x.id, notes: fields.notes } });
+        sharedWith++;
+      });
+    }
   } else {
     const groupId = draft.who.length > 1 ? 'grp_' + randomHex(6) : '';
     draft.who.forEach((cid) => {
@@ -209,7 +219,8 @@ async function save() {
   const editing = !!draft.iid;
   const added = Object.keys(draft.newNames).length;
   draft = null;
-  toast(editing ? 'Saved' : (n > 1 ? 'Logged for ' + plural(n, 'person', 'people') : 'Logged') +
+  toast(editing ? (sharedWith ? 'Saved for all ' + plural(sharedWith + 1, 'person', 'people') : 'Saved') :
+    (n > 1 ? 'Logged for ' + plural(n, 'person', 'people') : 'Logged') +
     (added ? ' · added ' + plural(added, 'new contact') : '') + (title ? ' · next step saved' : ''));
   ui.back(back);
 }

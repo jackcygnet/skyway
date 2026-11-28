@@ -503,6 +503,35 @@ export function autoLogged(days, limit) {
   return items.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit || 5);
 }
 
+/**
+ * Meetings from your calendar that ended in the last few days and have no
+ * notes yet, one per meeting (a group meeting has a row per person).
+ * Newest first. skipped: keys you said Not now to, on this device.
+ */
+export function meetingsToNote(days, skipped) {
+  const since = Date.now() - days * 86400000;
+  const now = Date.now() + 60000;
+  const all = memo('meetings', () => {
+    const byKey = new Map();
+    live('Interactions').forEach((i) => {
+      if (i.source !== 'Calendar') return;
+      const key = i.groupId || i.id;
+      const m = byKey.get(key) || { key, i, rows: [] };
+      m.rows.push(i);
+      byKey.set(key, m);
+    });
+    return Array.from(byKey.values()).map((m) => Object.assign(m, {
+      at: m.i.occurredAt,
+      noted: m.rows.some((x) => String(x.notes || '').trim()),
+      people: m.rows.map((x) => getLive('Contacts', x.contactId)).filter(Boolean)
+    })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  });
+  return all.filter((m) => {
+    const t = Date.parse(m.at || '');
+    return !isNaN(t) && t >= since && t <= now && !m.noted && m.people.length && !(skipped && skipped.has(m.key));
+  });
+}
+
 /* ------------------------------------------------------------------- misc */
 
 export function healthRows() {

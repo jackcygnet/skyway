@@ -7,7 +7,7 @@ import * as sync from '../sync.js';
 import * as model from '../model.js';
 import * as actions from '../actions.js';
 import { ui, toast } from '../main.js';
-import { h, fmtDate, fmtAgo, plural, firstName, matchesQuery, safeUrl, validEmail, emailDomain, SHARED_MAIL_DOMAINS } from '../util.js';
+import { h, fmtDate, fmtAgo, plural, firstName, matchesQuery, safeUrl, validEmail, emailDomain, SHARED_MAIL_DOMAINS, sourceLabel } from '../util.js';
 import { icon } from '../icons.js';
 import { avatar, topHead, subHead, empty, chip } from './parts.js';
 
@@ -74,8 +74,8 @@ function senderName(r) {
 
 function senderMeta(r) {
   const n = Number(r.messageCount) || 1;
-  return [plural(n, 'email'), (n > 1 ? 'last ' : '') + fmtDate(r.lastSeenAt || r.createdAt), r.source || 'Gmail']
-    .filter(Boolean).join(' · ');
+  return [plural(n, r.source === 'Calendar' ? 'meeting' : 'email'), (n > 1 ? 'last ' : '') + fmtDate(r.lastSeenAt || r.createdAt),
+    r.source === 'Calendar' ? 'From your calendar' : sourceLabel(r.source || 'Gmail')].filter(Boolean).join(' · ');
 }
 
 function suggestionFor(r) {
@@ -141,7 +141,7 @@ function unsureCard(i) {
   const link = safeUrl(i.link);
   return h`<article class="card qcard">
     <div class="qhead">${avatar(c)}
-      <a class="main" href="#/people/${c.id}"><b>${c.name}</b><small>${[fmtDate(i.occurredAt), i.source, i.subject].filter(Boolean).join(' · ')}</small></a></div>
+      <a class="main" href="#/people/${c.id}"><b>${c.name}</b><small>${[fmtDate(i.occurredAt), sourceLabel(i.source), i.subject].filter(Boolean).join(' · ')}</small></a></div>
     ${i.summary ? h`<blockquote class="qquote">${i.summary}</blockquote>` : ''}
     <p class="muted small">Couldn’t tell whether this needs an answer. Until you decide, it doesn’t restart ${firstName(c.name) || 'their'}’s clock.</p>
     <div class="row-actions wrap">
@@ -211,10 +211,10 @@ export const reviewView = {
       h`<button class="iconbtn ${gmail.checking ? 'spin' : ''}" data-act="check-gmail" aria-label="Check Gmail now" title="Check Gmail now" ${gmail.checking ? 'disabled' : ''}>${icon('refresh', 22)}</button>`;
     return h`<div class="page">
       ${desktop ? topHead({ title: 'Review queue', actions: actionsEl }) : subHead({ title: 'Review queue', back: '#/more', actions: actionsEl })}
-      <p class="lede muted">People who emailed you but aren’t contacts yet, emails that might need a reply, and possible duplicates.</p>
+      <p class="lede muted">People who emailed or met with you but aren’t contacts yet, emails that might need a reply, and possible duplicates.</p>
       ${skippedStrip()}
       ${gmailNote()}
-      ${none ? h`<div class="card">${empty('All caught up', 'New email addresses show up here as Skyway reads your Gmail. Nothing is added to your contacts until you say so.')}</div>` : ''}
+      ${none ? h`<div class="card">${empty('All caught up', 'New people show up here as Skyway reads your email and calendar. Nothing is added to your contacts until you say so.')}</div>` : ''}
       ${section('New senders', senders.length, senders.map(senderCard))}
       ${section('Reply needed?', unsure.length, unsure.slice(0, 30).map(unsureCard))}
       ${section('Possible duplicates', dupes.length, dupes.map(dupeCard))}
@@ -346,7 +346,8 @@ function skippedList() {
   return h`${list.map((x) => {
     const allowed = model.filterFor(x.email) === 'allow';
     return h`<div class="row">
-      <span class="main"><b>${x.subject || '(no subject)'}</b><small>${[x.name, x.email, x.count > 1 ? plural(x.count, 'email') : ''].filter(Boolean).join(' · ')}</small></span>
+      <span class="main"><b>${x.subject || '(no subject)'}</b><small>${[x.name, x.email, x.count > 1 ? plural(x.count, 'email') : '',
+    x.source ? sourceLabel(x.source) : ''].filter(Boolean).join(' · ')}</small></span>
       ${allowed ? chip('Allowed', 'soon') : h`<button class="btn small secondary" data-act="allow" data-email="${x.email}" data-name="${x.name}">Always allow</button>`}
     </div>`;
   })}

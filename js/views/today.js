@@ -1,8 +1,11 @@
 // Skyway app · Today: who's due, what's coming up, what you owe.
 
 import * as model from '../model.js';
+import * as store from '../store.js';
 import { ui, toast, syncPill } from '../main.js';
-import { h, fmtHeaderDate, fmtDate, fmtTime, fmtDay, fmtAgo, plural, daysBetween, ymdOf, todayYmd, safeUrl, firstName } from '../util.js';
+import {
+  h, fmtHeaderDate, fmtDate, fmtTime, fmtDay, fmtAgo, plural, daysBetween, ymdOf, todayYmd, safeUrl, firstName, andList, sourceLabel
+} from '../util.js';
 import { icon } from '../icons.js';
 import * as actions from '../actions.js';
 import { avatar, statusChip, dateBadge, personRow, peopleCount } from './parts.js';
@@ -110,27 +113,90 @@ function reviewCard(desktop) {
   </section>`;
 }
 
-/** What Skyway logged from your email by itself this week, so you can add notes. */
+/* Meetings you said Not now to, on this device. They'd drop off after a few days anyway. */
+const NOTE_DAYS = 3;
+
+function notesSkipped() { return new Set(store.meta('notesSkipped') || []); }
+
+export function meetingsToNote() { return model.meetingsToNote(NOTE_DAYS, notesSkipped()); }
+
+function meetingTitle(m) {
+  const i = m.i;
+  if (i.subject) return i.subject;
+  return (i.type === 'Video call' ? 'Video call' : (i.type === 'Coffee' ? 'Coffee' : 'Meeting')) + ' with ' + firstName(m.people[0].name);
+}
+
+function meetingWho(m) {
+  const names = m.people.map((c) => c.name);
+  return names.length > 3 ? names.slice(0, 2).join(', ') + ' and ' + plural(names.length - 2, 'other') : andList(names);
+}
+
+function meetingWhen(m) {
+  const day = ymdOf(new Date(m.at));
+  const word = day === todayYmd() ? 'Today' : (daysBetween(day, todayYmd()) === 1 ? 'Yesterday' : fmtDay(m.at));
+  return word + ' at ' + fmtTime(m.at);
+}
+
+/** "How did it go?": meetings from your calendar that just ended, so notes get written while they're fresh. */
+function meetingsCard(desktop) {
+  const list = meetingsToNote().slice(0, 3);
+  if (!list.length) return '';
+  return h`<section class="${desktop ? 'card' : 'block'} notes-prompt">
+    <div class="block-head"><h2>${desktop ? icon('calendar', 18) : ''}${desktop ? ' ' : ''}After your meetings</h2>
+      <span class="muted small">Add notes while it’s fresh</span></div>
+    <div class="${desktop ? 'list' : 'card list'}">${list.map((m) => h`<div class="row meeting">
+      <span class="avatar square sm">${icon('calendar', 16)}</span>
+      <a class="main" href="#/people/${m.people[0].id}"><b>${meetingTitle(m)}</b><small>${meetingWho(m)} · ${meetingWhen(m)}</small></a>
+      <span class="row-actions">
+        <a class="btn small" href="#/log?iid=${m.i.id}">Add notes</a>
+        <button class="iconbtn" data-act="skip-notes" data-key="${m.key}" aria-label="Not now: ${meetingTitle(m)}" title="Not now">${icon('x', 18)}</button>
+      </span>
+    </div>`)}</div>
+  </section>`;
+}
+
+function autoSources(items) {
+  const set = [];
+  items.forEach((x) => {
+    const s = x.kind === 'queued' ? (x.r.source || 'Gmail') : x.i.source;
+    const label = s === 'Calendar' ? 'your calendar' : sourceLabel(s);
+    if (label && !set.includes(label)) set.push(label);
+  });
+  return set.length ? 'From ' + andList(set) : '';
+}
+
+/** What Skyway logged from your email and calendar by itself this week, so you can add notes. */
 function autoCard() {
-  const items = model.autoLogged(7, 5);
+  const prompted = new Set(meetingsToNote().slice(0, 3).map((m) => m.key));
+  const items = model.autoLogged(7, 8).filter((x) => !(x.kind === 'logged' && prompted.has(x.i.groupId || x.i.id))).slice(0, 5);
   if (!items.length) return '';
   return h`<section class="card">
-    <div class="card-head"><h2>${icon('mail', 18)} Logged automatically</h2><span class="muted small">From Gmail</span></div>
+    <div class="card-head"><h2>${icon('mail', 18)} Logged automatically</h2><span class="muted small">${autoSources(items)}</span></div>
     <div class="list">${items.map((x) => {
     if (x.kind === 'queued') {
       const name = x.r.displayName || x.r.email;
-      return h`<div class="row auto"><span class="avatar square sm">${icon('mail', 16)}</span>
-        <span class="main"><b>Email from ${name}</b><small>Not a contact yet · sent to the review queue</small></span>
+      const met = x.r.source === 'Calendar';
+      return h`<div class="row auto"><span class="avatar square sm">${icon(met ? 'calendar' : 'mail', 16)}</span>
+        <span class="main"><b>${met ? name + ' was at ' + (x.r.lastSubject || 'a meeting') : 'Email from ' + name}</b><small>Not a contact yet · sent to the review queue</small></span>
         <span class="muted small">${fmtAgo(x.at)}</span>
         <a class="btn small secondary" href="#/review">Review</a></div>`;
     }
     const i = x.i;
     const who = firstName(x.c.name) || x.c.name;
+    const edit = String(i.notes || '').trim() ? 'Edit' : 'Add notes';
+    if (i.source === 'Calendar') {
+      const m = { i, people: [x.c].concat(i.groupId ? model.live('Interactions').filter((y) => y.groupId === i.groupId && y.contactId !== i.contactId)
+        .map((y) => model.getLive('Contacts', y.contactId)).filter(Boolean) : []), at: i.occurredAt };
+      return h`<div class="row auto"><span class="avatar square sm">${icon('calendar', 16)}</span>
+        <a class="main" href="#/people/${x.c.id}"><b>${meetingTitle(m)}</b><small>${meetingWho(m)} · from your calendar</small></a>
+        <span class="muted small">${fmtAgo(x.at)}</span>
+        <a class="btn small secondary" href="#/log?iid=${i.id}" aria-label="${edit}: meeting with ${who}">${edit}</a></div>`;
+    }
     const title = i.direction === 'Outbound' ? 'Email to ' + x.c.name : (i.direction === 'Inbound' ? 'Email from ' + x.c.name : 'Email with ' + x.c.name);
     return h`<div class="row auto"><span class="avatar square sm">${icon('mail', 16)}</span>
-      <a class="main" href="#/people/${x.c.id}"><b>${title}</b><small>${[i.subject, i.source].filter(Boolean).join(' · ')}</small></a>
+      <a class="main" href="#/people/${x.c.id}"><b>${title}</b><small>${[i.subject, sourceLabel(i.source)].filter(Boolean).join(' · ')}</small></a>
       <span class="muted small">${fmtAgo(x.at)}</span>
-      <a class="btn small secondary" href="#/log?iid=${i.id}" aria-label="Add notes about the email with ${who}">Add notes</a></div>`;
+      <a class="btn small secondary" href="#/log?iid=${i.id}" aria-label="${edit}: the email with ${who}">${edit}</a></div>`;
   })}</div>
   </section>`;
 }
@@ -215,6 +281,7 @@ function renderPhone() {
     </div>
     ${none ? welcome() : ''}
     ${eventModeCard(false)}
+    ${meetingsCard(false)}
     ${comingUpCard(false)}
     ${dueBlockPhone()}
     ${replyCard(false)}
@@ -242,6 +309,7 @@ function renderDesktop() {
         ${autoCard()}
       </div>
       <aside class="stack">
+        ${meetingsCard(true)}
         ${comingUpCard(true)}
         ${replyCard(true)}
         ${tasksCard(true)}
@@ -262,6 +330,15 @@ export default {
   },
   act: {
     'task-done': (el) => completeTask(el.dataset.id),
+    async 'skip-notes'(el) {
+      const key = el.dataset.key;
+      const list = (store.meta('notesSkipped') || []).filter((k) => k !== key).concat([key]).slice(-60);
+      await store.setMeta({ notesSkipped: list });
+      ui.render();
+      toast('Okay. You can still add notes from their history.', {
+        action: { label: 'Undo', fn: async () => { await store.setMeta({ notesSkipped: (store.meta('notesSkipped') || []).filter((k) => k !== key) }); ui.render(); } }
+      });
+    },
     async 'no-reply'(el) {
       const undo = await actions.setReplyStatus(el.dataset.id, 'No reply needed');
       if (undo) toast('Marked no reply needed', { action: { label: 'Undo', fn: () => actions.undoReplyStatus(undo) } });

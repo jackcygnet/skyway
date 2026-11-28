@@ -4,7 +4,7 @@
 // reaches your devices: they download it in the background, then show
 // "A new version of Skyway is ready".
 
-const BUILD = '1.2.0-f6f34ad256';
+const BUILD = '1.3.0-928bdf6aac';
 const CACHE = 'skyway-' + BUILD;
 const FILES = [
   './',

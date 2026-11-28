@@ -135,7 +135,7 @@ svg { flex: none; }
 .btn.danger:hover { background: #8C3D09; }
 .danger-text, .btn.danger-text { color: var(--attn) !important; }
 .btn.small { min-height: 34px; padding: 0 12px; border-radius: 10px; font-size: 13px; }
-.btn.block { width: 100%; }
+.btn.block { display: flex; flex-direction: row; gap: 8px; width: 100%; }
 .btn.big { min-height: 52px; border-radius: 14px; font-size: 16px; }
 .btn:disabled { opacity: 0.55; cursor: default; }
 .iconbtn {
@@ -672,3 +672,12 @@ a.qhead:hover { color: inherit; }
   .row.reply .main { flex-basis: calc(100% - 52px); }
   .row.reply .row-actions { margin-left: 52px; }
 }
+
+/* Step 5: meetings to add notes to (Today), the collector's setup text, saved email copies. */
+.row.meeting .main b { white-space: normal; }
+.row.meeting .row-actions { gap: 2px; }
+.row.meeting .iconbtn { width: 36px; height: 36px; color: var(--muted2); }
+.steps .mono { display: inline; padding: 1px 6px; font-size: 13px; }
+.setup-text .mono { font-size: 13px; user-select: all; }
+.entry-foot button.ext { background: none; border: 0; padding: 0; font-family: inherit; color: var(--accent); cursor: pointer; }
+.row.meeting .main small { white-space: normal; }

@@ -251,6 +251,28 @@ export function lastNameKey(c) {
 
 export function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
 
+/** "a", "a and b", "a, b and c". */
+export function andList(items) {
+  const list = items.filter(Boolean);
+  if (list.length < 2) return list.join('');
+  return list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+}
+
+/** Where Skyway read something, in your words: Outlook mail is your St. Thomas mail. */
+export function sourceLabel(source) {
+  if (source === 'Outlook') return 'St. Thomas';
+  if (source === 'Calendar') return 'your calendar';
+  return source || '';
+}
+
+/**
+ * A saved email copy's path for the desktop: paste it into Windows' Run box
+ * (Windows key + R) or File Explorer's address bar to open the email.
+ */
+export function oneDrivePath(rel) {
+  return '%OneDriveConsumer%\\' + String(rel || '').replace(/\//g, '\\').replace(/^\\+/, '');
+}
+
 /* ---------------------------------------------------------------- misc */
 
 export function debounce(fn, ms) {

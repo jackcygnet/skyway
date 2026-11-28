@@ -183,7 +183,15 @@ export async function refreshHello() {
 
 export function devicesList() { return authed(creds(), 'devices.list', {}); }
 export function revokeDevice(id) { return authed(creds(), 'devices.revoke', { targetId: id }); }
-export function makeCode(name) { return authed(creds(), 'devices.code', { name }); }
+export function makeCode(name, kind) { return authed(creds(), 'devices.code', kind ? { name, kind } : { name }); }
+
+/* ------------------------------------------------------ desktop collector */
+
+/** A one-time code for the desktop collector. Its setup asks for this as "setup text": the brain address, #, the code. */
+export async function collectorCode() {
+  const r = await makeCode('Desktop collector', 'Collector');
+  return Object.assign({ setupText: (r.brainUrl || store.meta('brainUrl')) + '#' + r.display }, r);
+}
 
 /* ------------------------------------------------------------ reminders */
 

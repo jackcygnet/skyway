@@ -41,6 +41,7 @@ export function loadDevices(force) {
 export function deviceDetail(d) {
   if (!d.active) return 'Disconnected ' + fmtDate(d.revokedAt);
   if (d.id === devices.currentId) return 'This device';
+  if (d.kind === 'Collector') return 'Reads classic Outlook on your desktop' + (d.lastSeenAt ? ' · last heard from ' + fmtAgo(d.lastSeenAt) : '');
   if (!d.lastSeenAt) return 'Not seen yet';
   const days = (Date.now() - Date.parse(d.lastSeenAt)) / 86400000;
   if (days < 1) return 'Synced ' + fmtAgo(d.lastSeenAt);
@@ -175,8 +176,10 @@ function wordsSummary() {
 
 function labelLine() {
   const st = gmail.status;
-  if (!st || st.labelFound === null || st.labelName !== model.setting('overrideLabel')) return 'Give an email this Gmail label to log it anyway';
-  return st.labelFound ? 'Found in Gmail. Emails you give it are logged anyway.' : 'Not in Gmail yet. Make a Gmail label with this name when you need it.';
+  const outlook = sync.brainAtLeast('1.4.0') ? ' (or, in classic Outlook, this category)' : '';
+  if (!st || st.labelFound === null || st.labelName !== model.setting('overrideLabel')) return 'Give an email this Gmail label' + outlook + ' to log it anyway';
+  return (st.labelFound ? 'Found in Gmail. Emails you give it are logged anyway.' : 'Not in Gmail yet. Make a Gmail label with this name when you need it.') +
+    (outlook ? ' In classic Outlook, give an email a category with this name.' : '');
 }
 
 function emailCard() {
@@ -211,6 +214,61 @@ function emailCard() {
     </form>
     ${setRow('Check Gmail now', 'Reads new mail right away instead of waiting up to 15 minutes',
       h`<button class="btn small secondary" data-act="check-gmail" ${gmail.checking || !model.settingBool('gmailOn') ? 'disabled' : ''}>${gmail.checking ? 'Checking…' : 'Check now'}</button>`)}` : ''}
+  </section>`;
+}
+
+/* ------------------------------------------------------ desktop collector */
+// The small program on your desktop that reads classic Outlook: St. Thomas
+// mail and your calendars. Its line comes from the Health tab (it syncs);
+// whether it's connected comes from the device list.
+
+function collectors() {
+  return (devices.list || []).filter((d) => d.active && d.kind === 'Collector')
+    .sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+}
+
+/** One line saying what the collector is doing, from the settings here, the device list and its last report. */
+export function collectorState() {
+  if (!sync.brainAtLeast('1.4.0')) {
+    return { tone: 'warn', chip: 'Needs update', text: 'St. Thomas mail and calendars need brain version 1.4.0. Follow step 5 of the setup guide to update it.' };
+  }
+  const list = collectors();
+  const h0 = model.live('Health').find((r) => r.id === 'collector');
+  if (!model.settingBool('outlookOn')) return { tone: 'quiet', chip: 'Paused', text: 'Paused. St. Thomas mail and calendars aren’t read. Nothing already logged is lost.' };
+  if (devices.list && !list.length) {
+    return { tone: 'quiet', chip: 'Not set up', text: 'Not connected yet. Step 5, part C of the setup guide sets it up on your desktop.' };
+  }
+  if (!h0) return { tone: 'quiet', chip: list.length ? 'Connected' : 'On', text: list.length ? 'Connected. Waiting for its first check.' : 'Asking the brain…' };
+  const quietDays = model.settingNum('healthQuietDays');
+  const last = Date.parse(h0.lastCheckInAt || '');
+  if (!isNaN(last) && Date.now() - last > quietDays * 86400000) {
+    return { tone: 'warn', chip: 'Quiet', text: 'Hasn’t checked in since ' + fmtDate(h0.lastCheckInAt) + ' at ' + fmtTime(h0.lastCheckInAt) +
+      '. Check that the desktop is on and classic Outlook is open.' };
+  }
+  if (h0.status !== 'OK') return { tone: 'warn', chip: 'Problem', text: h0.lastError || h0.details || 'The collector reported a problem.' };
+  return { tone: 'ok', chip: 'On', text: h0.details || 'Checking every 15 minutes.' };
+}
+
+function collectorCard() {
+  const state = collectorState();
+  const ready = sync.brainAtLeast('1.4.0');
+  const list = collectors();
+  const tone = state.tone === 'warn' ? 'late' : (state.tone === 'ok' ? 'soon' : 'quiet');
+  return h`<section class="card" id="collector">
+    <div class="card-head"><h2>Desktop collector</h2><span class="chip ${tone}">${state.chip}</span></div>
+    <div class="rem-status ${state.tone}"><span>${icon(state.tone === 'warn' ? 'alert' : (state.tone === 'ok' ? 'checkCircle' : 'clock'), 18)}</span><span>${state.text}</span></div>
+    ${ready ? h`
+    ${setRow('Read St. Thomas mail and calendars', 'Classic Outlook on your desktop, every 15 minutes. Only what matters leaves your PC.', switchFor('outlookOn', 'Read St. Thomas mail and calendars'))}
+    ${setRow('New St. Thomas senders', 'Only people who wrote to you directly go to the review queue, not list or group mail', switchFor('directOnly', 'Only direct mail from new St. Thomas senders'))}
+    ${setRow('Names in meeting titles', '“Coffee with Maria Okafor” counts as a meeting with her, even without an invite', switchFor('calendarNames', 'Match names in meeting titles'))}
+    ${setRow('Big meetings and emails', 'With this many people, you included, they’re logged but don’t restart anyone’s clock',
+    numberSelect('largeEventSize', 'Big meetings and emails', [4, 5, 6, 8, 9, 10, 12, 15, 20, 30], (n) => n + ' or more'))}
+    ${setRow('Recurring meetings count', 'A weekly meeting or other repeat restarts the check-in clock each time', switchFor('recurringEventsCount', 'Recurring meetings count as check-ins'))}
+    ${setRow('Save email copies', 'A copy of each logged St. Thomas email in OneDrive › Skyway › Email copies', switchFor('emailCopies', 'Save email copies'))}
+    ${setRow('Weekly backup', 'An Excel copy of the Sheet each week in OneDrive › Skyway › Backups', switchFor('weeklyBackup', 'Weekly backup'))}
+    ${list.length > 1 ? h`<p class="card-body muted small">${list.length} collectors are connected. Revoke the one you don’t use anymore under Devices.</p>` : ''}
+    ${setRow(list.length ? 'Connect it again' : 'Connect the collector', list.length ? 'If you reinstalled it or moved to a new desktop' : 'Makes the setup text its setup window asks for',
+      h`<a class="btn small ${list.length ? 'secondary' : ''}" href="#/settings/collector">${list.length ? 'Reconnect' : 'Connect'}</a>`)}` : ''}
   </section>`;
 }
 
@@ -312,8 +370,8 @@ export const settingsView = {
     return h`<div class="page ${desktop ? 'wide' : ''}">
       ${desktop ? topHead({ title: 'Settings' }) : subHead({ title: 'Settings', back: '#/more' })}
       <div class="${desktop ? 'cols2' : 'stack'}">
-        <div class="stack">${desktop ? syncCard() : ''}${tiersCard()}${remindersCard()}${desktop ? '' : emailCard()}${securityCard()}</div>
-        <div class="stack">${desktop ? emailCard() : ''}${devicesCard()}${dataCard()}${aboutCard()}</div>
+        <div class="stack">${desktop ? syncCard() : ''}${tiersCard()}${remindersCard()}${desktop ? '' : emailCard()}${desktop ? '' : collectorCard()}${securityCard()}</div>
+        <div class="stack">${desktop ? emailCard() : ''}${desktop ? collectorCard() : ''}${devicesCard()}${dataCard()}${aboutCard()}</div>
       </div>
     </div>`;
   },
@@ -372,9 +430,14 @@ export const settingsView = {
       const key = el.dataset.key;
       const on = !model.settingBool(key);
       await store.save('Settings', { id: key, value: on ? 'TRUE' : 'FALSE' });
-      if (key === 'remindersOn') toast(on ? 'Reminder emails are on.' : 'Reminder emails are paused.');
-      else if (key === 'gmailOn') toast(on ? 'Gmail reading is on. It starts from now at the next check.' : 'Gmail reading is off.');
-      else toast('Saved. Your other devices get it at their next sync.');
+      const words = {
+        remindersOn: ['Reminder emails are on.', 'Reminder emails are paused.'],
+        gmailOn: ['Gmail reading is on. It starts from now at the next check.', 'Gmail reading is off.'],
+        outlookOn: ['St. Thomas mail and calendars are read again from the collector’s next check.', 'Paused. The collector stops logging at its next check.'],
+        emailCopies: ['Logged St. Thomas emails are saved to OneDrive from the next check.', 'No more email copies. Ones already saved stay in OneDrive.'],
+        weeklyBackup: ['The collector saves an Excel copy of the Sheet each week.', 'No more weekly backups. Ones already saved stay in OneDrive.']
+      }[key];
+      toast(words ? words[on ? 0 : 1] : 'Saved. Your other devices get it at their next sync.');
     },
     'edit-words'() {
       wordsUi.editing = true;
@@ -537,6 +600,80 @@ export const addDeviceView = {
       ui.back('#/settings');
     },
     again() { pairing.result = null; ui.render(); }
+  }
+};
+
+/* -------------------------------------------------- connect the collector */
+// The collector's setup window asks for "setup text": the brain address, #,
+// and a one-time code. Copying it here and pasting it there is the easy way.
+
+const colPair = { result: null, error: '', busy: false, timer: null };
+
+export const collectorConnectView = {
+  id: 'collector-connect', chrome: 'sub', navKey: 'settings', live: false,
+  title: () => 'Connect the desktop collector',
+  render() {
+    const r = colPair.result;
+    const left = r ? minutesLeft(r) : 0;
+    return h`<div class="page narrow">
+      ${subHead({ title: 'Connect the collector', back: '#/settings' })}
+      <div class="stack">
+        <p class="muted">The collector is the small program on your desktop that reads classic Outlook. Do this on the desktop, so you can paste the setup text into its window.</p>
+        <ol class="steps">
+          <li>On the desktop, open Terminal and run <span class="mono">python skyway_setup.py</span> in <span class="mono">C:\\Skyway\\collector</span> (setup guide, step 5, part C).</li>
+          <li>When it asks for the setup text, come back here, make it, and copy it.</li>
+          <li>Click in the setup window, paste with Ctrl+V or a right-click, and press Enter.</li>
+        </ol>
+        ${r && left ? h`<section class="card stack tight setup-text">
+          <span class="label">Setup text</span>
+          <p class="mono wrap" id="setup-text">${r.setupText}</p>
+          <button class="btn block" data-act="copy-setup">${icon('copy', 18)}Copy setup text</button>
+          <p class="muted small center">Works once, for ${plural(left, 'more minute')} (until ${fmtTime(r.expiresAt)}). The code alone is <b>${r.display}</b>.</p>
+        </section>
+        <button class="btn secondary block" data-act="col-done">Done</button>`
+    : h`${r ? h`<div class="card empty"><b>That setup text has expired</b><p>Each one works for 15 minutes.</p></div>` : ''}
+        ${colPair.error ? h`<p class="error">${colPair.error}</p>` : ''}
+        <button class="btn block" data-act="col-code" ${colPair.busy ? 'disabled' : ''}>${colPair.busy ? 'Making it…' : (r ? 'Make new setup text' : 'Make setup text')}</button>`}
+        ${collectors().length ? h`<p class="hint">A collector is already connected. Connecting again adds a new one; then revoke the old one under Settings › Devices.</p>` : ''}
+      </div>
+    </div>`;
+  },
+  mount() {
+    loadDevices(false);
+    clearInterval(colPair.timer);
+    if (colPair.result) {
+      colPair.timer = setInterval(() => {
+        if (!location.hash.startsWith('#/settings/collector')) { clearInterval(colPair.timer); return; }
+        ui.render();
+      }, 30000);
+    }
+  },
+  act: {
+    async 'col-code'() {
+      colPair.busy = true;
+      colPair.error = '';
+      ui.render();
+      try {
+        colPair.result = await sync.collectorCode();
+      } catch (err) {
+        colPair.error = err.code === 'offline' ? 'Connect to the internet to make the setup text.' : err.message;
+      }
+      colPair.busy = false;
+      ui.render();
+    },
+    async 'copy-setup'() {
+      try {
+        await navigator.clipboard.writeText(colPair.result.setupText);
+        toast('Copied. Paste it into the setup window and press Enter.');
+      } catch (err) {
+        toast('Couldn’t copy. Select the setup text and copy it by hand.', { warn: true });
+      }
+    },
+    'col-done'() {
+      colPair.result = null;
+      loadDevices(true);
+      ui.back('#/settings');
+    }
   }
 };
 

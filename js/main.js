@@ -17,7 +17,7 @@ import { orgsView, orgView, orgForm } from './views/orgs.js';
 import mergeView from './views/merge.js';
 import { reviewView, linkView, filtersView } from './views/review.js';
 import moreView from './views/more.js';
-import { settingsView, addDeviceView, changePinView, recoveryView } from './views/settings.js';
+import { settingsView, addDeviceView, changePinView, recoveryView, collectorConnectView } from './views/settings.js';
 import syncView from './views/syncView.js';
 import { connectView, pinSetupView, recoveryShowView, lockView, resetView, firstSyncView, disconnectedView } from './views/onboarding.js';
 
@@ -91,6 +91,7 @@ function resolve(route) {
     case 'more': return ui.desktop() ? settingsView : moreView;
     case 'settings':
       if (b === 'add-device') return addDeviceView;
+      if (b === 'collector') return collectorConnectView;
       if (b === 'pin') return changePinView;
       if (b === 'recovery') return recoveryView;
       return settingsView;
