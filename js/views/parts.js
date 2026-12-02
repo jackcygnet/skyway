@@ -247,6 +247,7 @@ export function recordLabel(t, r) {
     case 'Attendance': { const e = model.getLive('Events', r.eventId); return who(r.contactId) + ' at ' + (e ? e.name : 'an event'); }
     case 'Affiliations': return who(r.contactId) + ' at ' + (model.orgName(r.orgId) || 'an organization');
     case 'Settings': return 'Setting: ' + r.id;
+    case 'PastHistory': { const p = model.getLive('PastHistory', r.id) || r; return 'Past history for ' + who(p.contactId) + (p.subject ? ': ' + p.subject : ''); }
     default: return t + ' ' + r.id;
   }
 }

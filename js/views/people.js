@@ -11,6 +11,7 @@ import {
 import { icon, typeIcon } from '../icons.js';
 import * as actions from '../actions.js';
 import { avatar, chip, personRow, empty, subHead, peopleCount } from './parts.js';
+import { skipAllPast } from './pastHistory.js';
 
 /* ---------------------------------------------------------------- list */
 
@@ -165,15 +166,38 @@ function historySection(c) {
   const shown = types ? all.filter((i) => types.includes(i.type)) : all;
   const kinds = new Set(all.map((i) => i.type));
   const showChips = all.length > 2 && kinds.size > 1;
+  const adding = model.pastAdding(c.id).length;
+  const canFind = sync.brainAtLeast('1.5.0') && (c.emails || []).some(Boolean);
   return h`<section class="history">
     <div class="block-head"><h2>History</h2><span class="muted small">${plural(all.length, 'entry', 'entries')}</span></div>
+    ${adding ? h`<p class="adding-note muted small">${icon('refresh', 14)}Adding ${plural(adding, 'item')} from past history at the next sync…</p>` : ''}
     ${showChips ? h`<div class="filters small" role="group" aria-label="Show">
       ${[['all', 'All'], ['email', 'Email'], ['meetings', 'Meetings'], ['calls', 'Calls']].map(([v, l]) =>
     h`<button type="button" class="filter" data-act="hist" data-f="${v}" aria-pressed="${history.f === v}">${l}</button>`)}
     </div>` : ''}
     ${all.length ? (shown.length ? h`<div class="card entries">${shown.map((i) => historyEntry(i, c))}</div>`
     : h`<p class="muted">Nothing of that kind yet.</p>`)
-    : h`<div class="card quietcard">${icon('pencil', 18)}<span>Nothing logged yet. <a href="#/log?who=${c.id}">Log a conversation</a></span></div>`}
+    : h`<div class="card quietcard">${icon('pencil', 18)}<span>Nothing logged yet. <a href="#/log?who=${c.id}">Log a conversation</a>${canFind ? h`, or <a href="#/people/${c.id}/history">find past history</a>` : ''}</span></div>`}
+    ${canFind && all.length ? h`<p class="find-past"><a class="link" href="#/people/${c.id}/history">${icon('search', 16)}Find past history</a>
+      <span class="muted small">Older emails and meetings with ${firstName(c.name) || 'them'}</span></p>` : ''}
+  </section>`;
+}
+
+/** Step 6: past emails and meetings the brain found, waiting for you to choose. */
+function pastCard(c) {
+  const found = model.pastFound(c.id);
+  if (!found.length) return '';
+  const first = firstName(c.name) || 'them';
+  const emails = found.filter((p) => p.type === 'Email').length;
+  const meetings = found.length - emails;
+  const what = [emails ? plural(emails, 'email') : '', meetings ? plural(meetings, 'meeting') : ''].filter(Boolean).join(' and ');
+  return h`<section class="card past-card">
+    <div class="card-head"><h2>${icon('clock', 18)} Past history found</h2><span class="chip soon">${found.length}</span></div>
+    <p class="card-body">Skyway found ${what} with ${first} that ${found.length === 1 ? 'isn’t' : 'aren’t'} in their history yet. Nothing goes in until you choose.</p>
+    <div class="row-actions">
+      <a class="btn small" href="#/people/${c.id}/history?review=1">Review</a>
+      <button class="btn small ghost" data-act="past-skip-all" data-id="${c.id}">Skip all</button>
+    </div>
   </section>`;
 }
 
@@ -362,6 +386,7 @@ function phonePage(c) {
     </div>
     ${duplicateNote(c)}
     ${actionButtons(c, false)}
+    ${pastCard(c)}
     ${checkInCard(c)}
     ${tasksCard(c)}
     ${backgroundCard(c)}
@@ -388,6 +413,7 @@ function desktopDetail(c) {
     <div class="grid2 detail-grid">
       <div class="stack">${historySection(c)}</div>
       <aside class="stack">
+        ${pastCard(c)}
         ${checkInCard(c)}
         ${tasksCard(c)}
         ${backgroundCard(c)}
@@ -412,6 +438,10 @@ const sharedActs = {
   hist(el) {
     history.f = el.dataset.f;
     ui.render();
+  },
+  async 'past-skip-all'(el) {
+    const c = model.getLive('Contacts', el.dataset.id);
+    if (c && await skipAllPast(c)) toast('Skipped. Skyway won’t offer them again.');
   },
   async snooze(el) {
     const c = model.getLive('Contacts', el.dataset.id);

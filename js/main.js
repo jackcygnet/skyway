@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import today from './views/today.js';
 import { peopleView, contactView } from './views/people.js';
 import contactForm from './views/contactForm.js';
+import pastHistoryView from './views/pastHistory.js';
 import logView from './views/log.js';
 import { tasksView, taskForm } from './views/tasks.js';
 import { eventsView, eventView, eventForm } from './views/events.js';
@@ -75,6 +76,7 @@ function resolve(route) {
     case 'people':
       if (b === 'new') return contactForm;
       if (b && c === 'edit') return contactForm;
+      if (b && c === 'history') return pastHistoryView;
       if (b) return ui.desktop() ? peopleView : contactView;
       return peopleView;
     case 'log': return logView;

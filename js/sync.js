@@ -72,7 +72,9 @@ export function syncNow(opts) {
 
 async function runOnce(full) {
   setStatus({ state: 'syncing', message: '' });
-  const since = full ? 0 : (store.meta('since') || 0);
+  // A version of the app that keeps a new kind of data (step 6: past history) downloads everything once.
+  const tables = store.TABLES.join(',');
+  const since = full || store.meta('tables') !== tables ? 0 : (store.meta('since') || 0);
   const batch = store.outboxEntries().filter((e) => !e.failed).slice(0, 400);
   const changes = {};
   batch.forEach((e) => { (changes[e.t] = changes[e.t] || []).push(e.r); });
@@ -98,6 +100,7 @@ async function runOnce(full) {
   }
   await store.setMeta({
     since: rev,
+    tables,
     brainId: res.brainId,
     brainVersion: res.version,
     lastSyncAt: new Date().toISOString()
@@ -197,6 +200,18 @@ export async function collectorCode() {
 
 export function remindersStatus() { return authed(creds(), 'reminders.status', {}); }
 export function sendTestReminder() { return authed(creds(), 'reminders.test', {}); }
+
+/* ------------------------------------------------------- step 6 */
+
+/** A made-up meeting briefing, so you can see how they look. */
+export function sendTestBriefing() { return authed(creds(), 'briefings.test', {}); }
+
+/**
+ * Asks the brain to look for past emails and meetings with someone: Gmail
+ * right away (up to 20 seconds), and St. Thomas mail and calendars at the
+ * desktop collector's next check. What it finds comes down with the next sync.
+ */
+export function historySearch(contactId) { return authed(creds(), 'history.search', { contactId }, 90000); }
 
 /* ---------------------------------------------------------------- Gmail */
 

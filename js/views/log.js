@@ -20,25 +20,45 @@ const DUE = [['1w', '1 week'], ['2w', '2 weeks'], ['1m', '1 month'], ['date', 'P
 let draft = null;
 let focusPicker = false;
 
+const COFFEE_RE = /\b(coffee|lunch|breakfast|brunch|dinner|drinks?|tea|happy hour)\b/i;
+
+/** The kind of meeting a calendar event was, the way the brain logs it. */
+function meetingType(ev, people) {
+  const big = Number(ev.attendeeCount) || (people + 1);
+  if (big >= model.settingNum('largeEventSize')) return 'Event';
+  if (ev.link) return 'Video call';
+  return COFFEE_RE.test(ev.name || '') ? 'Coffee' : 'Meeting';
+}
+
 function init(route) {
-  const iid = route.q.get('iid') || '';
+  let iid = route.q.get('iid') || '';
+  const evParam = route.q.get('event') ? model.getLive('Events', route.q.get('event')) : null;
+  let who0 = String(route.q.get('who') || '').split(',').filter((id) => model.getLive('Contacts', id));
+  // "Log notes afterward" from a briefing: if the meeting is already in their history (the desktop
+  // logs it once it ends), add the notes to that entry instead of making a second one.
+  if (!iid && evParam) {
+    const logged = model.interactionsAtEvent(evParam.id).find((x) => !who0.length || who0.includes(x.contactId));
+    if (logged) iid = logged.id;
+  }
   const it = iid ? model.getLive('Interactions', iid) : null;
-  const ev = route.q.get('event') ? model.getLive('Events', route.q.get('event')) : model.eventMode();
-  const who = it ? [it.contactId] : String(route.q.get('who') || '').split(',')
-    .filter((id) => model.getLive('Contacts', id));
+  const ev = evParam || (iid ? null : model.eventMode());
+  const fromCalendar = !it && evParam && evParam.source === 'Calendar';
+  const who = it ? [it.contactId] : who0;
   draft = {
     key: route.hash,
     iid: it ? it.id : '',
     missing: !!iid && !it,
     who,
     newNames: {},
-    type: it ? it.type || 'Other' : (ev ? 'Event' : 'Call'),
+    type: it ? it.type || 'Other' : (fromCalendar ? meetingType(evParam, who.length) : (ev ? 'Event' : 'Call')),
     direction: it ? it.direction || '' : 'Outbound',
     // An email someone else sent that this person was copied on has no direction. Editing keeps it that way.
     blankDirection: !!(it && it.type === 'Email' && !it.direction),
-    whenIso: it ? it.occurredAt : '',
+    whenIso: it ? it.occurredAt : (evParam && evParam.startAt ? evParam.startAt : ''),
     changingWhen: false,
-    subject: it ? it.subject || '' : '',
+    subject: it ? it.subject || '' : (fromCalendar ? evParam.name || '' : ''),
+    // A meeting from your calendar keeps its calendar id, so the desktop doesn't log it a second time.
+    calendar: fromCalendar && evParam.externalId ? { eventId: evParam.id, externalId: evParam.externalId, link: evParam.link || '' } : null,
     notes: it ? it.notes || '' : '',
     eventId: it ? it.eventId || '' : (ev ? ev.id : ''),
     nextTitle: '', nextDue: '1w', nextDate: '', nextOwner: 'Me',
@@ -203,7 +223,9 @@ async function save() {
       }
       const iid = newId('int');
       if (!firstInteractionId) firstInteractionId = iid;
-      items.push({ t: 'Interactions', r: Object.assign({ id: iid, contactId: cid, groupId, source: 'App' }, fields) });
+      const cal = draft.calendar && ev && ev.id === draft.calendar.eventId ? draft.calendar : null;
+      const extra = cal ? { externalId: cal.externalId, link: cal.link } : {};
+      items.push({ t: 'Interactions', r: Object.assign({ id: iid, contactId: cid, groupId, source: 'App' }, fields, extra) });
     });
   }
   const title = draft.nextTitle.trim();

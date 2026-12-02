@@ -113,7 +113,7 @@ function remindersCard() {
   const hours = [];
   for (let n = 0; n < 24; n++) hours.push(n);
   return h`<section class="card" id="reminders">
-    <div class="card-head"><h2>Reminder emails</h2><span class="chip ${state.tone === 'warn' ? 'late' : (state.tone === 'ok' ? 'soon' : 'quiet')}">${state.chip}</span></div>
+    <div class="card-head"><h2>Reminders and briefings</h2><span class="chip ${state.tone === 'warn' ? 'late' : (state.tone === 'ok' ? 'soon' : 'quiet')}">${state.chip}</span></div>
     <div class="rem-status ${state.tone}"><span>${icon(state.tone === 'warn' ? 'alert' : (state.tone === 'ok' ? 'checkCircle' : 'clock'), 18)}</span><span>${state.text}</span></div>
     <form class="addr-form" data-form="reminder-address" novalidate>
       <label class="field"><span>Send reminders to</span>
@@ -127,7 +127,35 @@ function remindersCard() {
     ${setRow('One nudge after', 'If a check-in still isn’t logged', numberSelect('overdueNudgeDays', 'Nudge after', [3, 7, 10, 14, 21, 30], (n) => plural(n, 'day')))}
     ${setRow('Most per day', 'Extras wait for the next day, most overdue first', numberSelect('remindersPerDay', 'Most per day', [3, 5, 10, 15, 20, 30, 50], (n) => String(n)))}
     ${setRow('Task reminders', 'An email the day a task is due, whoever owes it', switchFor('taskReminders', 'Task reminders'))}
-    ${setRow('Test email', 'A sample reminder. Its buttons work but change nothing.', h`<button class="btn small secondary" data-act="test-email">Send test</button>`)}` : ''}
+    ${setRow('Test email', 'A sample reminder. Its buttons work but change nothing.', h`<button class="btn small secondary" data-act="test-email">Send test</button>`)}
+    ${briefingRows(hours)}` : ''}
+  </section>`;
+}
+
+/* Step 6: an email before each one-time meeting with someone in Skyway. */
+function briefingRows(hours) {
+  if (!sync.brainAtLeast('1.5.0')) {
+    return h`<p class="card-body muted small">Meeting briefings come with brain version 1.5.0 (step 6 of the setup guide).</p>`;
+  }
+  const on = model.settingBool('briefingsEnabled');
+  const st = reminders.status;
+  const timerOff = st && st.briefingTimerOn === false;
+  return h`
+    ${setRow('Briefings before meetings', 'At ' + hourLabel(model.settingNum('briefingHour')) +
+      ', or an hour before an earlier meeting. One-time meetings with people in Skyway, not repeating or big ones.',
+    switchFor('briefingsEnabled', 'Briefings before meetings'))}
+    ${on ? setRow('Briefing time', 'For that day’s meetings', numberSelect('briefingHour', 'Briefing time', hours, (n) => hourLabel(n))) : ''}
+    ${timerOff ? h`<div class="rem-status warn"><span>${icon('alert', 18)}</span><span>The brain’s briefing timer is off. In the Sheet, choose Skyway > Set up or repair the Sheet.</span></div>` : ''}
+    ${setRow('Test briefing', 'A made-up meeting, so you can see how they look', h`<button class="btn small secondary" data-act="test-briefing">Send test</button>`)}`;
+}
+
+/* Step 6: how far back Skyway looks when you add someone. */
+function pastCardSettings() {
+  if (!sync.brainAtLeast('1.5.0')) return '';
+  return h`<section class="card" id="past-history">
+    <div class="card-head"><h2>Past history</h2></div>
+    <p class="card-body muted small">When you add someone, Skyway looks for earlier emails and meetings with them in Gmail, St. Thomas mail and your calendars. Nothing goes in their history until you choose.</p>
+    ${setRow('Look back', 'How far back to search', numberSelect('historyYears', 'Look back', [1, 2, 3, 5, 10], (n) => plural(n, 'year')))}
   </section>`;
 }
 
@@ -370,8 +398,8 @@ export const settingsView = {
     return h`<div class="page ${desktop ? 'wide' : ''}">
       ${desktop ? topHead({ title: 'Settings' }) : subHead({ title: 'Settings', back: '#/more' })}
       <div class="${desktop ? 'cols2' : 'stack'}">
-        <div class="stack">${desktop ? syncCard() : ''}${tiersCard()}${remindersCard()}${desktop ? '' : emailCard()}${desktop ? '' : collectorCard()}${securityCard()}</div>
-        <div class="stack">${desktop ? emailCard() : ''}${desktop ? collectorCard() : ''}${devicesCard()}${dataCard()}${aboutCard()}</div>
+        <div class="stack">${desktop ? syncCard() : ''}${tiersCard()}${remindersCard()}${desktop ? '' : emailCard()}${desktop ? '' : collectorCard()}${desktop ? '' : pastCardSettings()}${securityCard()}</div>
+        <div class="stack">${desktop ? emailCard() : ''}${desktop ? collectorCard() : ''}${desktop ? pastCardSettings() : ''}${devicesCard()}${dataCard()}${aboutCard()}</div>
       </div>
     </div>`;
   },
@@ -435,7 +463,8 @@ export const settingsView = {
         gmailOn: ['Gmail reading is on. It starts from now at the next check.', 'Gmail reading is off.'],
         outlookOn: ['St. Thomas mail and calendars are read again from the collector’s next check.', 'Paused. The collector stops logging at its next check.'],
         emailCopies: ['Logged St. Thomas emails are saved to OneDrive from the next check.', 'No more email copies. Ones already saved stay in OneDrive.'],
-        weeklyBackup: ['The collector saves an Excel copy of the Sheet each week.', 'No more weekly backups. Ones already saved stay in OneDrive.']
+        weeklyBackup: ['The collector saves an Excel copy of the Sheet each week.', 'No more weekly backups. Ones already saved stay in OneDrive.'],
+        briefingsEnabled: ['Briefings are on. They go out before one-time meetings with people in Skyway.', 'Briefings are off. Reminders still go out.']
       }[key];
       toast(words ? words[on ? 0 : 1] : 'Saved. Your other devices get it at their next sync.');
     },
@@ -461,6 +490,18 @@ export const settingsView = {
         if (store.pendingCount()) await sync.syncNow();
         const r = await sync.sendTestReminder();
         toast('Test email sent to ' + r.sentTo + '. Try its Snooze button.', { ms: 6000 });
+      } catch (err) {
+        toast(err.message, { warn: true, ms: 7000 });
+      } finally {
+        el.disabled = false;
+      }
+    },
+    async 'test-briefing'(el) {
+      el.disabled = true;
+      try {
+        if (store.pendingCount()) await sync.syncNow();
+        const r = await sync.sendTestBriefing();
+        toast('Test briefing sent to ' + r.sentTo + '.', { ms: 6000 });
       } catch (err) {
         toast(err.message, { warn: true, ms: 7000 });
       } finally {

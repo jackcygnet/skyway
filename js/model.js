@@ -36,7 +36,7 @@ export const DEFAULTS = {
   'cadence.On file': 'none', overdueNudgeDays: '14', replyOwedDays: '3', briefingsEnabled: 'TRUE',
   briefingHour: '7', largeEventSize: '9', recurringEventsCount: 'FALSE', skipBulk: 'TRUE',
   overrideLabel: 'Skyway', lockMinutes: '5', healthQuietDays: '2', weeklyBackup: 'TRUE', brainUrl: '', appUrl: '',
-  notDuplicates: '', gmailOn: 'TRUE', myAddresses: '',
+  notDuplicates: '', gmailOn: 'TRUE', myAddresses: '', historyYears: '2',
   replyWords: 'let me know; can you; could you; would you; are you free; are you available; when works; what works; does that work; your thoughts; what do you think; please send; please confirm; please reply; get back to me; hear back'
 };
 
@@ -530,6 +530,56 @@ export function meetingsToNote(days, skipped) {
     const t = Date.parse(m.at || '');
     return !isNaN(t) && t >= since && t <= now && !m.noted && m.people.length && !(skipped && skipped.has(m.key));
   });
+}
+
+/* ------------------------------------------------------------ past history */
+// Step 6: emails and meetings from before you added someone. The brain finds
+// them (PastHistory tab); you choose which go into their history.
+
+function pastOf(contactId) {
+  return memo('pbc', () => groupBy(live('PastHistory'), 'contactId', byOccurredDesc)).get(contactId) || [];
+}
+
+/** Found items still waiting for you, newest first. Ones already in their history (added another way) are left out. */
+export function pastFound(contactId) {
+  return memo('past-found:' + contactId, () => {
+    const have = new Set(interactionsOf(contactId).map((i) => i.externalId).filter(Boolean));
+    return pastOf(contactId).filter((p) => (p.status || 'Found') === 'Found' && !(p.externalId && have.has(p.externalId)));
+  });
+}
+
+/** Items you chose that the brain hasn't added yet (it does at the next sync). */
+export function pastAdding(contactId) {
+  return pastOf(contactId).filter((p) => p.status === 'Add');
+}
+
+/** Everyone with found items waiting, most first. */
+export function peopleWithPast() {
+  return memo('past-people', () => people().map((c) => ({ c, n: pastFound(c.id).length })).filter((x) => x.n)
+    .sort((a, b) => b.n - a.n || lastNameKey(a.c).localeCompare(lastNameKey(b.c))));
+}
+
+/**
+ * What adding these items would do to the check-in clock: the latest one
+ * that counts, compared with their last check-in now, and the due date
+ * that follows. null if none of them count.
+ */
+export function pastPreview(c, items) {
+  const now = Date.now();
+  let latest = null;
+  items.forEach((p) => {
+    if (p.countsAsCheckIn === false) return;
+    const t = Date.parse(p.occurredAt || '');
+    if (isNaN(t) || t > now) return;
+    if (!latest || t > Date.parse(latest.occurredAt)) latest = p;
+  });
+  if (!latest) return null;
+  const cur = lastCheckIn(c.id);
+  const moves = !cur || Date.parse(latest.occurredAt) > Date.parse(cur.occurredAt);
+  const last = moves ? latest.occurredAt : cur.occurredAt;
+  const cad = cadenceOf(c);
+  const due = cad && !cad.none ? addCadence(ymdOf(new Date(last)), cad) : null;
+  return { last, moves, due, overdue: !!(due && due < todayYmd()) };
 }
 
 /* ------------------------------------------------------------------- misc */

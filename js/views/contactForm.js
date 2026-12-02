@@ -2,6 +2,7 @@
 
 import * as store from '../store.js';
 import * as model from '../model.js';
+import * as sync from '../sync.js';
 import { ui, toast, ask } from '../main.js';
 import {
   h, newId, nowIso, todayYmd, splitList, validEmail, normalizeEmail, describeCadence, defaultSortName,
@@ -257,13 +258,23 @@ async function save() {
   const fromQueue = !editing && !!draft.queueId;
   draft = null;
   if (fromQueue) {
-    toast('Added ' + name + '. Your earlier emails with them are logged within 15 minutes.', { ms: 5000 });
+    toast('Added ' + name + '. Their recent emails are logged within 15 minutes' +
+      (sync.brainAtLeast('1.5.0') ? ', and older history waits on their page.' : '.'), { ms: 5000 });
     ui.backTo('#/review');
     return;
   }
-  toast(editing ? 'Saved' : 'Added ' + name);
-  if (editing) ui.backTo('#/people/' + id);
-  else ui.replace(logNext ? '#/log?who=' + id : '#/people/' + id);
+  if (editing) {
+    toast('Saved');
+    ui.backTo('#/people/' + id);
+    return;
+  }
+  // Step 6: someone new with an email address: look for past emails and meetings with them.
+  if (emails.length && sync.brainAtLeast('1.5.0')) {
+    ui.replace('#/people/' + id + '/history?new=1' + (logNext ? '&log=1' : '') + (ev ? '&event=' + ev.id : ''));
+    return;
+  }
+  toast('Added ' + name);
+  ui.replace(logNext ? '#/log?who=' + id : '#/people/' + id);
 }
 
 export default {

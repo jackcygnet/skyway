@@ -113,6 +113,21 @@ function reviewCard(desktop) {
   </section>`;
 }
 
+/** Step 6: people with past emails and meetings found, waiting for you to choose. */
+function pastCard(desktop) {
+  const list = model.peopleWithPast();
+  if (!list.length) return '';
+  const rows = list.slice(0, 3).map(({ c, n }) => personRow(c, {
+    href: '#/people/' + c.id + '/history?review=1', line: plural(n, 'email or meeting', 'emails and meetings') + ' found',
+    trailing: h`<span class="btn small secondary">Review</span>`, chevron: false
+  }));
+  return h`<section class="${desktop ? 'card' : 'block'}">
+    <div class="block-head"><h2>${desktop ? icon('clock', 18) : ''}${desktop ? ' ' : ''}Past history found</h2>
+      <span class="muted small">${list.length > 3 ? peopleCount(list.length) : 'Not in their history yet'}</span></div>
+    <div class="${desktop ? 'list' : 'card list'}">${rows}</div>
+  </section>`;
+}
+
 /* Meetings you said Not now to, on this device. They'd drop off after a few days anyway. */
 const NOTE_DAYS = 3;
 
@@ -287,6 +302,7 @@ function renderPhone() {
     ${replyCard(false)}
     ${tasksCard(false)}
     ${reviewCard(false)}
+    ${pastCard(false)}
   </div>`;
 }
 
@@ -314,6 +330,7 @@ function renderDesktop() {
         ${replyCard(true)}
         ${tasksCard(true)}
         ${reviewCard(true)}
+        ${pastCard(true)}
         ${eventModeCard(true)}
       </aside>
     </div>
