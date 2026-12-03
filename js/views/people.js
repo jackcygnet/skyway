@@ -3,6 +3,7 @@
 // computer they sit side by side.
 
 import * as model from '../model.js';
+import * as stats from '../stats.js';
 import * as sync from '../sync.js';
 import { ui, toast } from '../main.js';
 import {
@@ -19,6 +20,7 @@ const FILTERS = [['all', 'All'], ['attention', 'Needs attention'], ['Inner circl
   ['Core', 'Core'], ['Network', 'Network'], ['On file', 'On file']];
 
 const list = { q: '', f: 'all', seenHash: '' };
+const LIST_NOTES = { attention: 'Most overdue first', cold: 'Due within two weeks, soonest first' };
 
 function adoptRoute(route) {
   if (list.seenHash === route.hash) return;
@@ -34,6 +36,8 @@ function filtered() {
       const da = model.dueInfo(a), db = model.dueInfo(b);
       return (da ? da.days : 999) - (db ? db.days : 999);
     });
+  } else if (list.f === 'cold') {
+    out = stats.goingCold().map((x) => x.c);
   } else if (list.f !== 'all') {
     out = out.filter((c) => (c.tier || '') === list.f);
   }
@@ -43,8 +47,10 @@ function filtered() {
 
 function filterChips() {
   const total = model.people().length;
+  // Going cold opens from the dashboard; its chip shows only while it's on.
+  const chips = list.f === 'cold' ? FILTERS.slice(0, 2).concat([['cold', 'Going cold']], FILTERS.slice(2)) : FILTERS;
   return h`<div class="filters" role="group" aria-label="Show">
-    ${FILTERS.map(([v, label]) => h`<button type="button" class="filter" data-act="filter" data-f="${v}"
+    ${chips.map(([v, label]) => h`<button type="button" class="filter" data-act="filter" data-f="${v}"
       aria-pressed="${list.f === v}">${v === 'all' ? label + ' ' + total : label}</button>`)}
   </div>`;
 }
@@ -60,7 +66,7 @@ function rowsHtml(selectedId) {
       list.q ? 'Search looks at names, organizations, titles, emails, tags and notes.' : '',
       list.q ? h`<a class="btn secondary" href="#/people/new?name=${encodeURIComponent(list.q)}">${icon('userPlus', 18)}Add “${list.q}”</a>` : '');
   }
-  return h`<p class="listnote">${list.f === 'attention' ? 'Most overdue first' : 'Sorted by last name'}${list.q ? ' · ' + peopleCount(rows.length) : ''}</p>
+  return h`<p class="listnote">${LIST_NOTES[list.f] || 'Sorted by last name'}${list.q ? ' · ' + peopleCount(rows.length) : ''}</p>
     <div class="card list">${rows.map((c) => personRow(c, { selected: c.id === selectedId, chevron: !ui.desktop() }))}</div>`;
 }
 

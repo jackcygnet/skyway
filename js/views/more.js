@@ -1,4 +1,4 @@
-// Skyway app · More (phone): review queue, tasks, organizations, settings, sync, lock.
+// Skyway app · More (phone): review queue, tasks, organizations, dashboard, settings, sync, lock.
 
 import * as store from '../store.js';
 import * as sync from '../sync.js';
@@ -37,6 +37,7 @@ export default {
         ${item('#/review', 'inbox', 'Review queue', model.reviewCounts().total ? model.reviewCounts().total + ' to review' : '')}
         ${item('#/tasks', 'list', 'Tasks', c.openTasks ? c.openTasks + ' open' : '')}
         ${item('#/orgs', 'building', 'Organizations', c.orgs || '')}
+        ${item('#/dashboard', 'chart', 'Dashboard', '')}
         ${item('#/settings', 'sliders', 'Settings', '')}
       </div>
       <div class="card list">

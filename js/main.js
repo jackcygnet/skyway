@@ -18,6 +18,7 @@ import { orgsView, orgView, orgForm } from './views/orgs.js';
 import mergeView from './views/merge.js';
 import { reviewView, linkView, filtersView } from './views/review.js';
 import moreView from './views/more.js';
+import dashboardView from './views/dashboard.js';
 import { settingsView, addDeviceView, changePinView, recoveryView, collectorConnectView } from './views/settings.js';
 import syncView from './views/syncView.js';
 import { connectView, pinSetupView, recoveryShowView, lockView, resetView, firstSyncView, disconnectedView } from './views/onboarding.js';
@@ -91,6 +92,7 @@ function resolve(route) {
     case 'review': return b === 'link' ? linkView : reviewView;
     case 'filters': return filtersView;
     case 'more': return ui.desktop() ? settingsView : moreView;
+    case 'dashboard': return dashboardView;
     case 'settings':
       if (b === 'add-device') return addDeviceView;
       if (b === 'collector') return collectorConnectView;
@@ -203,6 +205,7 @@ function sidebar(active) {
       ${item('events', '#/events', 'calendar', 'Events')}
       ${item('review', '#/review', 'inbox', 'Review queue', model.reviewCounts().total || '')}
       ${item('tasks', '#/tasks', 'list', 'Tasks', model.openTasks().length || '')}
+      ${item('dashboard', '#/dashboard', 'chart', 'Dashboard')}
     </nav>
     <div class="side-foot">
       <a class="side-sync ${l.warn ? 'warn' : ''}" href="#/sync">${icon(l.icon, 16)}<span>${l.text}${l.when ? ' · ' + l.when : ''}</span></a>

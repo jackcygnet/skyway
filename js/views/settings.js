@@ -13,6 +13,7 @@ import { qrSvg } from '../qr.js';
 import { APP_VERSION } from '../brain.js';
 import { topHead, subHead, sheetHead, keypad, pinMachine, listenKeys, peopleCount } from './parts.js';
 import { syncSummary } from './more.js';
+import { exportExcel } from './dashboard.js';
 import { gmail, loadGmailStatus, checkGmailNow, checkWords } from './review.js';
 
 /* -------------------------------------------------------------- devices */
@@ -376,6 +377,7 @@ function dataCard() {
   const sheet = safeUrl(store.meta('sheetUrl'));
   return h`<section class="card">
     <div class="card-head"><h2>Your data</h2></div>
+    ${setRow('Export to Excel', 'Every table, in one workbook, made from this device’s copy', h`<button class="btn small secondary" data-act="export-excel">Export</button>`)}
     ${setRow('Google Sheet', 'Where everything is stored', sheet ? h`<a class="btn small secondary" href="${sheet}" target="_blank" rel="noopener">Open${icon('external', 14)}</a>` : '')}
     ${setRow('Download everything again', 'Refreshes this device’s copy from the Sheet. Changes waiting here are kept.', h`<button class="btn small secondary" data-act="full-sync">Download</button>`)}
   </section>`;
@@ -454,6 +456,7 @@ export const settingsView = {
     toast(v ? 'Reminders will go to ' + v + '.' : 'Removed the address, so no reminder emails go out.');
   },
   act: {
+    'export-excel': () => exportExcel(),
     async 'toggle-setting'(el) {
       const key = el.dataset.key;
       const on = !model.settingBool(key);
