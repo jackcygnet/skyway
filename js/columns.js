@@ -59,6 +59,13 @@ export const SHEET_TABS = [
     ['suggestions', 'long'], ['added', 'text'], ['sourceText', 'long'], ['error', 'long'], ['attempts', 'number'], ['deleted', 'bool'],
     ['createdAt', 'datetime'], ['updatedAt', 'datetime'], ['rev', 'number']
   ]],
+  ['Recordings', [
+    ['id', 'id'], ['fileName', 'text'], ['filePath', 'text'], ['textPath', 'text'], ['recordedAt', 'datetime'], ['durationSec', 'number'],
+    ['status', 'enum'], ['progress', 'number'], ['etaAt', 'datetime'], ['voices', 'number'], ['speakers', 'long'], ['suggestedEventId', 'ref'],
+    ['eventId', 'ref'], ['contactIds', 'list'], ['labels', 'long'], ['interactionIds', 'list'], ['learnedAt', 'datetime'], ['copiedAt', 'datetime'],
+    ['engine', 'text'], ['lineCount', 'number'], ['error', 'long'], ['fileKey', 'text'], ['deleted', 'bool'], ['createdAt', 'datetime'],
+    ['updatedAt', 'datetime'], ['rev', 'number']
+  ]],
   ['Filters', [
     ['id', 'id'], ['kind', 'enum'], ['value', 'text'], ['note', 'text'], ['deleted', 'bool'], ['createdAt', 'datetime'],
     ['updatedAt', 'datetime'], ['rev', 'number']
@@ -79,6 +86,6 @@ export const SETTING_KEYS = [
   'replyOwedDays', 'briefingsEnabled', 'briefingHour', 'historyYears', 'largeEventSize',
   'recurringEventsCount', 'gmailOn', 'skipBulk', 'overrideLabel', 'replyWords',
   'myAddresses', 'outlookOn', 'directOnly', 'calendarNames', 'emailCopies',
-  'lockMinutes', 'healthQuietDays', 'weeklyBackup', 'brainUrl', 'appUrl',
-  'notDuplicates', 'claudeOn', 'claudeModel', 'claudeOffer'
+  'healthQuietDays', 'weeklyBackup', 'brainUrl', 'appUrl', 'notDuplicates',
+  'claudeOn', 'claudeModel', 'claudeOffer', 'recordingsOn', 'recordingsVoiceReset'
 ];

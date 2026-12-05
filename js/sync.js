@@ -81,6 +81,7 @@ async function runOnce(full) {
 
   let res = await authed(creds(), 'sync', { since, changes, limit: 1000 }, 120000);
   const claude = res.claude;
+  const recordings = res.recordings;
   const known = store.meta('brainId');
   if (known && res.brainId && known !== res.brainId) {
     // A different brain answered (the Sheet was rebuilt). Start over from it.
@@ -107,7 +108,10 @@ async function runOnce(full) {
     lastSyncAt: new Date().toISOString(),
     // Step 8: whether Claude summaries are on, and how your desktop last reported.
     claude: claude || undefined,
-    claudeAt: claude ? new Date().toISOString() : undefined
+    claudeAt: claude ? new Date().toISOString() : undefined,
+    // Step 9: the same for meeting recordings.
+    recordings: recordings || undefined,
+    recordingsAt: recordings ? new Date().toISOString() : undefined
   });
   await flushClaudeFinishes();
   if (batch.length >= 400 || store.pendingCount() > 0) again = true;
@@ -154,8 +158,12 @@ export function start(handlers) {
     if (document.visibilityState === 'visible') syncNow();
   }, 5 * 60 * 1000);
   // While Claude is working on something you just asked for, look for the answer every 20 seconds.
+  // While your desktop transcribes a recording, look every minute.
   setInterval(() => {
-    if (document.visibilityState === 'visible' && claudeWaiting()) syncNow();
+    if (document.visibilityState !== 'visible') return;
+    if (claudeWaiting()) { syncNow(); return; }
+    const last = Date.parse(store.meta('lastSyncAt') || 0);
+    if (recordingsBusy() && (!last || Date.now() - last > 55000)) syncNow();
   }, 20000);
   lastPending = store.pendingCount();
 }
@@ -230,9 +238,6 @@ export function gmailStatus() { return authed(creds(), 'gmail.status', {}); }
 /** Runs a Gmail check now. The very first one looks back 30 days, so it can take a minute or two. */
 export function gmailCheck() { return authed(creds(), 'gmail.check', {}, 180000); }
 
-/** Asks the brain to email a 6-digit code that resets this device's PIN. */
-export function pinResetCode() { return authed(creds(), 'pin.resetCode', {}); }
-export function pinVerifyCode(code) { return authed(creds(), 'pin.verifyCode', { code }); }
 
 /* ---------------------------------------------------------------- Claude */
 // Step 8. Requests live on the brain's Claude tab, which only the brain
@@ -291,6 +296,56 @@ function claudeWaiting() {
   const since = Date.now() - 10 * 60000;
   for (const r of store.table('Claude').values()) {
     if ((r.status === 'Waiting' || r.status === 'Working') && Date.parse(r.requestedAt || '') > since) return true;
+  }
+  return false;
+}
+
+/* ------------------------------------------------------------ recordings */
+// Step 9. Recordings live on the brain's Recordings tab, which only the
+// brain writes. Each answer here is applied right away.
+
+async function recCall(action, body, timeoutMs) {
+  const r = await authed(creds(), action, body, timeoutMs);
+  const changes = {};
+  if (r.recording) changes.Recordings = [r.recording];
+  if (r.request) changes.Claude = [r.request];
+  if (Object.keys(changes).length) await store.applyServer(changes);
+  return r;
+}
+
+const transcripts = new Map();
+
+/** A recording's transcript: [[seconds, "Speaker 1", text]]. Kept in memory while the app is open. */
+export async function recTranscript(id, fresh) {
+  if (!fresh && transcripts.has(id)) return transcripts.get(id);
+  const r = await authed(creds(), 'recordings.transcript', { id }, 90000);
+  const lines = Array.isArray(r.lines) ? r.lines : [];
+  transcripts.set(id, lines);
+  return lines;
+}
+
+/** The transcript if it's here already, or null. */
+export function recTranscriptHere(id) { return transcripts.get(id) || null; }
+
+/** body: { id, eventId, contactIds, labels, summarize }. Brings back the history entries it made. */
+export async function recSave(body) {
+  const r = await recCall('recordings.save', body, 90000);
+  syncNow();
+  return r;
+}
+export function recLabels(id, labels) { return recCall('recordings.labels', { id, labels }, 60000); }
+/** Discards a recording from the review queue, or deletes a saved one's transcript. */
+export async function recDiscard(id) {
+  transcripts.delete(id);
+  const r = await recCall('recordings.discard', { id }, 60000);
+  syncNow();   // a saved one's history entries change too
+  return r;
+}
+export function recRetry(id) { return recCall('recordings.retry', { id }, 60000); }
+
+function recordingsBusy() {
+  for (const r of store.table('Recordings').values()) {
+    if (!r.deleted && (r.status === 'Waiting' || r.status === 'Transcribing')) return true;
   }
   return false;
 }

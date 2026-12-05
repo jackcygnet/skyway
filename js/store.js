@@ -6,8 +6,8 @@ import { nowIso, newId } from './util.js';
 
 export const PUSH_TABLES = ['Organizations', 'Contacts', 'Affiliations', 'Events', 'Attendance',
   'Interactions', 'Tasks', 'Reminders', 'ReviewQueue', 'PastHistory', 'Filters', 'Settings'];
-// Claude (step 8) and Health come only from the brain; the app never writes them.
-export const TABLES = PUSH_TABLES.concat(['Claude', 'Health']);
+// Claude (step 8), Recordings (step 9) and Health come only from the brain; the app never writes them.
+export const TABLES = PUSH_TABLES.concat(['Claude', 'Recordings', 'Health']);
 export const PREFIX = {
   Contacts: 'con', Organizations: 'org', Affiliations: 'aff', Events: 'evt', Attendance: 'att',
   Interactions: 'int', Tasks: 'tsk', Reminders: 'rem', ReviewQueue: 'rvq', PastHistory: 'pst', Filters: 'flt'
@@ -271,7 +271,7 @@ export async function retry(k) {
   bump();
 }
 
-/** Erases everything on this device: data, waiting changes, keys, PIN. */
+/** Erases everything on this device: data, waiting changes and keys. */
 export async function wipe() {
   const db = await openDb();
   const tx = db.transaction(['records', 'outbox', 'meta'], 'readwrite');

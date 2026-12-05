@@ -1,17 +1,15 @@
-// Skyway app · Settings: check-in tiers, reminder emails, email, security, devices, your data.
-// Also the screens for adding a device, changing the PIN, and a new
-// recovery code.
+// Skyway app · Settings: check-in tiers, reminder emails, email, devices, your data.
+// Also the screens for adding a device and connecting the collector.
 
 import * as store from '../store.js';
 import * as sync from '../sync.js';
-import * as lock from '../lock.js';
 import * as model from '../model.js';
 import { ui, toast, ask } from '../main.js';
 import { h, raw, fmtAgo, fmtDate, fmtTime, plural, describeCadence, CADENCE_CHOICES, safeUrl, validEmail, todayYmd, ymdOf } from '../util.js';
 import { icon } from '../icons.js';
 import { qrSvg } from '../qr.js';
 import { APP_VERSION } from '../brain.js';
-import { topHead, subHead, sheetHead, keypad, pinMachine, listenKeys, peopleCount } from './parts.js';
+import { topHead, subHead, peopleCount } from './parts.js';
 import { syncSummary } from './more.js';
 import { exportExcel } from './dashboard.js';
 import { gmail, loadGmailStatus, checkGmailNow, checkWords } from './review.js';
@@ -304,8 +302,6 @@ function collectorCard() {
 
 /* ------------------------------------------------------------- settings */
 
-const LOCK_CHOICES = [1, 2, 5, 10, 15, 30, 60];
-
 function setRow(label, detail, control) {
   return h`<div class="setrow"><span class="main"><b>${label}</b>${detail ? h`<small>${detail}</small>` : ''}</span>${control || ''}</div>`;
 }
@@ -337,18 +333,6 @@ function tiersCard() {
     const n = people.filter((c) => c.tier === t).length;
     return setRow(t, n ? peopleCount(n) : 'No one yet', cadenceControl(t));
   })}
-  </section>`;
-}
-
-function securityCard() {
-  const mins = model.settingNum('lockMinutes');
-  return h`<section class="card">
-    <div class="card-head"><h2>Security</h2></div>
-    ${setRow('PIN', 'Four digits, asked for on this device', h`<a class="btn small secondary" href="#/settings/pin">Change</a>`)}
-    ${setRow('Lock after', 'Time away before the PIN is asked again, on every device', h`<select class="pill-select" data-setting="lockMinutes" aria-label="Lock after">
-      ${(LOCK_CHOICES.includes(mins) ? LOCK_CHOICES : LOCK_CHOICES.concat([mins]).sort((a, b) => a - b)).map((n) =>
-    h`<option value="${n}" ${n === mins ? 'selected' : ''}>${plural(n, 'minute')}</option>`)}</select>`)}
-    ${setRow('Recovery code', 'Make a new one; the old one stops working', h`<a class="btn small secondary" href="#/settings/recovery">New code</a>`)}
   </section>`;
 }
 
@@ -401,7 +385,7 @@ export const settingsView = {
     return h`<div class="page ${desktop ? 'wide' : ''}">
       ${desktop ? topHead({ title: 'Settings' }) : subHead({ title: 'Settings', back: '#/more' })}
       <div class="${desktop ? 'cols2' : 'stack'}">
-        <div class="stack">${desktop ? syncCard() : ''}${tiersCard()}${remindersCard()}${desktop ? '' : emailCard()}${desktop ? '' : collectorCard()}${desktop ? '' : pastCardSettings()}${desktop ? '' : claudeSettingsCard()}${securityCard()}</div>
+        <div class="stack">${desktop ? syncCard() : ''}${tiersCard()}${remindersCard()}${desktop ? '' : emailCard()}${desktop ? '' : collectorCard()}${desktop ? '' : pastCardSettings()}${desktop ? '' : claudeSettingsCard()}</div>
         <div class="stack">${desktop ? emailCard() : ''}${desktop ? collectorCard() : ''}${desktop ? pastCardSettings() : ''}${desktop ? claudeSettingsCard() : ''}${devicesCard()}${dataCard()}${aboutCard()}</div>
       </div>
     </div>`;
@@ -539,7 +523,6 @@ export const settingsView = {
         toast('Couldn’t reach the brain, so the device is still listed in the Sheet. Revoke it there if you like.', { warn: true, ms: 6000 });
       }
       await store.wipe();
-      lock.lockNow();
       ui.go('#/today');
       ui.render();
     },
@@ -592,7 +575,7 @@ export const addDeviceView = {
         <ol class="steps">
           <li><b>A phone:</b> open its camera, point it at this code, and tap the link it finds.
             <b>A computer:</b> use Copy link below, send it to yourself, and open it there.</li>
-          <li>Skyway opens with everything filled in. Tap <b>Connect</b>, then choose a PIN for that device.</li>
+          <li>Skyway opens with everything filled in. Tap <b>Connect</b>.</li>
         </ol>
         <p class="muted small">Or open <b>${location.origin + location.pathname}</b> on ${r.name} and type this code:</p>
         <div class="bigcode" aria-label="One-time code">${r.display}</div>
@@ -717,119 +700,6 @@ export const collectorConnectView = {
     'col-done'() {
       colPair.result = null;
       loadDevices(true);
-      ui.back('#/settings');
-    }
-  }
-};
-
-/* ------------------------------------------------------------ change PIN */
-
-const change = { stage: 'current', first: '' };
-const changeMachine = pinMachine(async (pin) => {
-  if (change.stage === 'current') {
-    const r = await lock.checkPin(pin);
-    changeMachine.reset();
-    if (!r.ok) {
-      changeMachine.paint(r.waitMs ? 'Too many tries. Wait ' + Math.ceil(r.waitMs / 1000) + ' seconds.' : 'That’s not your current PIN.', 'bad');
-      return;
-    }
-    change.stage = 'new';
-    ui.render();
-    return;
-  }
-  if (change.stage === 'new') {
-    change.first = pin;
-    change.stage = 'confirm';
-    changeMachine.reset();
-    ui.render();
-    return;
-  }
-  changeMachine.reset();
-  if (pin !== change.first) {
-    change.stage = 'new';
-    change.first = '';
-    ui.render();
-    changeMachine.paint('Those didn’t match. Choose your new PIN again.', 'bad');
-    return;
-  }
-  await lock.setPin(pin);
-  change.stage = 'current';
-  change.first = '';
-  toast('PIN changed on this device');
-  ui.back('#/settings');
-});
-
-export const changePinView = {
-  id: 'change-pin', chrome: 'sheet', navKey: 'settings', live: false,
-  title: () => 'Change PIN',
-  render() {
-    const t = { current: 'Enter your current PIN', new: 'Choose a new PIN', confirm: 'Enter it again' }[change.stage];
-    return h`<div class="page narrow">
-      ${sheetHead({ title: 'Change PIN', act: 'cancel' })}
-      <div class="onb center inset"><h2>${t}</h2>
-        <p class="muted">${change.stage === 'current' ? 'The PIN is for this device. Each device has its own.' : 'Four digits.'}</p>
-        ${keypad(changeMachine.value.length)}</div>
-    </div>`;
-  },
-  mount() { listenKeys(changeMachine); },
-  act: {
-    key: (el) => changeMachine.press(el.dataset.k),
-    cancel() {
-      change.stage = 'current';
-      change.first = '';
-      changeMachine.reset();
-      ui.back('#/settings');
-    }
-  }
-};
-
-/* --------------------------------------------------------- recovery code */
-
-const rec = { stage: 'pin', code: '' };
-const recMachine = pinMachine(async (pin) => {
-  const r = await lock.checkPin(pin);
-  recMachine.reset();
-  if (!r.ok) {
-    recMachine.paint(r.waitMs ? 'Too many tries. Wait ' + Math.ceil(r.waitMs / 1000) + ' seconds.' : 'That’s not your PIN.', 'bad');
-    return;
-  }
-  rec.code = await lock.makeRecoveryCode();
-  rec.stage = 'show';
-  ui.render();
-});
-
-export const recoveryView = {
-  id: 'recovery', chrome: 'sheet', navKey: 'settings', live: false,
-  title: () => 'Recovery code',
-  render() {
-    if (rec.stage === 'show') {
-      return h`<div class="page narrow">
-        ${sheetHead({ title: 'New recovery code', act: 'finish' })}
-        <div class="stack inset">
-          <p>Your old code no longer works. Save this one somewhere safe, like OneNote or a password manager.</p>
-          <div class="bigcode">${rec.code}</div>
-          <button class="btn secondary block" data-act="copy">${icon('copy', 18)}Copy code</button>
-          <button class="btn block" data-act="finish">I saved it</button>
-        </div>
-      </div>`;
-    }
-    return h`<div class="page narrow">
-      ${sheetHead({ title: 'New recovery code', act: 'finish' })}
-      <div class="onb center inset"><h2>Enter your PIN</h2>
-        <p class="muted">Then Skyway makes a new recovery code for this device. The old one stops working.</p>
-        ${keypad(recMachine.value.length)}</div>
-    </div>`;
-  },
-  mount() { if (rec.stage === 'pin') listenKeys(recMachine); },
-  act: {
-    key: (el) => recMachine.press(el.dataset.k),
-    async copy() {
-      try { await navigator.clipboard.writeText(rec.code); toast('Copied'); } catch (err) { toast('Select the code and copy it by hand'); }
-    },
-    finish() {
-      rec.stage = 'pin';
-      rec.code = '';
-      recMachine.reset();
       ui.back('#/settings');
     }
   }

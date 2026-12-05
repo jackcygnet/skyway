@@ -1,5 +1,5 @@
 // Skyway app · small building blocks the screens share: avatars, chips,
-// headers, the person picker, the PIN keypad, and form helpers.
+// headers, the person picker, and form helpers.
 
 import { h, initials, matchesQuery, fmtDate, plural } from '../util.js';
 import { icon } from '../icons.js';
@@ -169,67 +169,6 @@ export function pickerEnter(el, ev) {
   const first = el.closest('.picker').querySelector('.pick');
   if (first) first.click();
   return true;
-}
-
-/* ------------------------------------------------------------- keypad */
-// Used by the PIN screens. Digits by tap or keyboard; four digits finish.
-
-export function keypad(filled, message, tone) {
-  const dots = [0, 1, 2, 3].map((i) => h`<span class="dot ${i < filled ? 'on' : ''}"></span>`);
-  const key = (k) => h`<button type="button" class="key" data-act="key" data-k="${k}" aria-label="${k}">${k}</button>`;
-  return h`<div class="dots ${tone || ''}" aria-label="${filled} of 4 digits">${dots}</div>
-    <p class="pin-msg ${tone || ''}" role="status">${message || ''}</p>
-    <div class="keypad">
-      ${['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(key)}
-      <span></span>${key('0')}
-      <button type="button" class="key quiet" data-act="key" data-k="back" aria-label="Delete">${icon('backspace', 24)}</button>
-    </div>`;
-}
-
-export function pinMachine(onComplete) {
-  let digits = '';
-  let busy = false;
-  const api = {
-    get value() { return digits; },
-    reset() { digits = ''; },
-    async press(k) {
-      if (busy) return;
-      if (k === 'back') digits = digits.slice(0, -1);
-      else if (/^\d$/.test(k) && digits.length < 4) digits += k;
-      api.paint();
-      if (digits.length === 4) {
-        busy = true;
-        try { await onComplete(digits); } finally { busy = false; }
-      }
-    },
-    paint(message, tone) {
-      document.querySelectorAll('.dots .dot').forEach((d, i) => d.classList.toggle('on', i < digits.length));
-      if (message !== undefined) {
-        const m = document.querySelector('.pin-msg');
-        if (m) { m.textContent = message; m.className = 'pin-msg ' + (tone || ''); }
-        const ds = document.querySelector('.dots');
-        if (ds) ds.className = 'dots ' + (tone || '');
-      }
-    }
-  };
-  return api;
-}
-
-let keyHandler = null;
-/** Lets a physical keyboard type into whichever keypad is on screen. */
-export function listenKeys(machine) {
-  if (keyHandler) document.removeEventListener('keydown', keyHandler);
-  keyHandler = (e) => {
-    if (!document.querySelector('.keypad')) {
-      document.removeEventListener('keydown', keyHandler);
-      keyHandler = null;
-      return;
-    }
-    if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
-    if (/^\d$/.test(e.key)) { e.preventDefault(); machine.press(e.key); }
-    else if (e.key === 'Backspace') { e.preventDefault(); machine.press('back'); }
-  };
-  document.addEventListener('keydown', keyHandler);
 }
 
 /* ------------------------------------------------------------- records */

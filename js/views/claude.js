@@ -1,6 +1,6 @@
 // Skyway app · Claude (step 8): Summarize an email, Brief me on a person,
-// review what Claude suggests, the Claude app when your desktop is off, and
-// the Claude settings. Claude runs on your desktop under your Claude plan,
+// summarize a recorded conversation (step 9), review what Claude suggests,
+// the Claude app when your desktop is off, and the Claude settings. Claude runs on your desktop under your Claude plan,
 // only when you tap one of these buttons; nothing is added until you choose.
 
 import * as store from '../store.js';
@@ -11,6 +11,7 @@ import { ui, toast, ask } from '../main.js';
 import { h, fmtDate, fmtDay, fmtTime, plural, firstName, ymdOf, todayYmd, safeUrl, sourceLabel, andList, parseYmd } from '../util.js';
 import { icon } from '../icons.js';
 import { avatar, sheetHead, subHead, topHead, empty, chip } from './parts.js';
+import { recordingsRows, recordingsState, recordingsSettingActs } from './recordings.js';
 
 const CLAUDE_APP = 'https://claude.ai/new';
 
@@ -26,7 +27,30 @@ function when(iso) {
 
 function personOf(r) { return r ? model.getLive('Contacts', r.contactId) : null; }
 function emailOf(r) { return r && r.interactionId ? model.getLive('Interactions', r.interactionId) : null; }
-function backTo(r) { return r && r.contactId ? '#/people/' + r.contactId : '#/review'; }
+function recordingOf(r) { return r && r.kind === 'Transcript' ? model.recordingFor(r.interactionId) : null; }
+function backTo(r) {
+  const rec = recordingOf(r);
+  if (rec) return '#/transcript/' + rec.id;
+  return r && r.contactId ? '#/people/' + r.contactId : '#/review';
+}
+
+/** "Recorded conversation · Wed, Dec 2 · 47 min" */
+function recordingLine(r) {
+  const rec = recordingOf(r);
+  if (!rec) return 'Recorded conversation';
+  const m = Math.round((Number(rec.durationSec) || 0) / 60);
+  return ['Recorded conversation', fmtDay(rec.recordedAt), m ? m + ' min' : ''].filter(Boolean).join(' · ');
+}
+
+/** What a request is about, in a few words: the email's subject, the meeting, or Briefing. */
+function aboutWords(r, i) {
+  if (r.kind === 'Brief me') return 'Briefing';
+  if (r.kind === 'Transcript') {
+    const rec = recordingOf(r);
+    return rec ? model.recTitle(rec) : (i && i.subject) || 'A recorded conversation';
+  }
+  return (i && i.subject) || 'An email';
+}
 
 /** "Your email to Jon Schmidt · Nov 30 · Gmail" */
 function emailLine(i, c) {
@@ -51,6 +75,9 @@ export async function askClaude(body) {
   } catch (err) {
     if (err.code === 'offline') throw new Error('You’re offline. Ask again when you’re connected.');
     if (err.code === 'unknown_action') throw new Error('The brain doesn’t have step 8 yet. Update it (step 8 of the setup guide).');
+    if (body.kind === 'Transcript' && err.code === 'bad_request' && /kind must be/.test(err.message)) {
+      throw new Error('The brain doesn’t have step 9 yet. Update it (step 9 of the setup guide).');
+    }
     throw err;
   }
   const req = r.request;
@@ -126,10 +153,11 @@ function savedSummary(i) {
   </div>`;
 }
 
-/** Under an email in someone's history: Claude's summary, or where a request stands. */
+/** Under an email (or a recorded conversation) in someone's history: Claude's summary, or where a request stands. */
 export function emailClaudeBlock(i) {
   const saved = savedSummary(i);
-  if (!sync.brainAtLeast('1.6.0') || !model.canSummarize(i)) return saved;
+  const recorded = sync.brainAtLeast('1.7.0') && !!model.recordingFor(i.id);
+  if (!sync.brainAtLeast('1.6.0') || !(model.canSummarize(i) || recorded)) return saved;
   const r = model.claudeForEmail(i.id);
   const st = model.claudeStatusOf(r);
   let state = '';
@@ -141,10 +169,29 @@ export function emailClaudeBlock(i) {
 
 /** "Summarize with Claude", in an email's row of links, when nothing is under way for it. */
 export function emailClaudeLink(i) {
-  if (!claudeAvailable() || !model.canSummarize(i) || String(i.aiSummary || '').trim()) return '';
+  const recorded = sync.brainAtLeast('1.7.0') && !!model.recordingFor(i.id);
+  if (!claudeAvailable() || !(model.canSummarize(i) || recorded) || String(i.aiSummary || '').trim()) return '';
   const r = model.claudeForEmail(i.id);
   if (r && ['Waiting', 'Working', 'Ready', 'Failed'].includes(model.claudeStatusOf(r))) return '';
-  return h`<button type="button" class="ext" data-act="claude-summarize" data-id="${i.id}">Summarize with Claude</button>`;
+  return h`<button type="button" class="ext" data-act="${recorded ? 'claude-transcript' : 'claude-summarize'}" data-id="${i.id}">Summarize with Claude</button>`;
+}
+
+/**
+ * On a transcript (step 9): Claude's summary you kept, where a request
+ * stands, or the button to ask. interactionId is the recording's main
+ * history entry.
+ */
+export function transcriptClaudeBlock(interactionId) {
+  const i = model.getLive('Interactions', interactionId);
+  if (!i) return '';
+  const saved = savedSummary(i);
+  const r = model.claudeForEmail(i.id);
+  const st = model.claudeStatusOf(r);
+  if (r && (st === 'Waiting' || st === 'Working')) return h`${saved}${waitRow(r)}`;
+  if (r && st === 'Ready') return h`${saved}${readyBlock(r)}`;
+  if (r && st === 'Failed' && model.claudeOn()) return h`${saved}${failBlock(r)}`;
+  if (saved || !claudeAvailable() || !sync.brainAtLeast('1.7.0')) return saved;
+  return h`<button type="button" class="btn secondary block" data-act="claude-transcript" data-id="${i.id}">${icon('sparkle', 18)}Summarize with Claude</button>`;
 }
 
 /** Brief me, under the buttons on someone's page, and where the latest briefing stands. */
@@ -177,6 +224,14 @@ export const claudeActs = {
       el.disabled = false;
     }
   },
+  async 'claude-transcript'(el) {
+    el.disabled = true;
+    try {
+      await askClaude({ kind: 'Transcript', interactionId: el.dataset.id });
+    } finally {
+      el.disabled = false;
+    }
+  },
   async 'claude-brief'(el) {
     el.disabled = true;
     try {
@@ -189,7 +244,7 @@ export const claudeActs = {
     const r = model.getLive('Claude', el.dataset.id);
     if (!r) return;
     await askClaude(r.kind === 'Brief me' ? { kind: 'Brief me', contactId: r.contactId, again: r.id } :
-      { kind: 'Summarize', interactionId: r.interactionId, again: r.id });
+      { kind: r.kind === 'Transcript' ? 'Transcript' : 'Summarize', interactionId: r.interactionId, again: r.id });
   },
   async 'claude-cancel'(el) {
     try {
@@ -216,7 +271,7 @@ export const claudeActs = {
   async 'claude-ai-remove'(el) {
     const i = model.getLive('Interactions', el.dataset.id);
     if (!i) return;
-    const ok = await ask({ title: 'Remove Claude’s summary?', body: 'The email stays in their history with its first lines.', ok: 'Remove' });
+    const ok = await ask({ title: 'Remove Claude’s summary?', body: i.type === 'Email' ? 'The email stays in their history with its first lines.' : 'The conversation stays in their history.', ok: 'Remove' });
     if (!ok) return;
     const before = i.aiSummary;
     await store.save('Interactions', { id: i.id, aiSummary: '' });
@@ -245,7 +300,8 @@ export async function claudeSubmit(form) {
 export function reviewCard(r) {
   const c = personOf(r);
   const i = emailOf(r);
-  const what = r.kind === 'Brief me' ? 'Briefing' : (i && i.subject) || 'An email';
+  const rec = recordingOf(r);
+  const what = aboutWords(r, i) + (rec ? ', ' + fmtDate(rec.recordedAt) + ' · from your recording' : '');
   return h`<article class="card qcard">
     <div class="qhead">${avatar(c)}
       <a class="main" href="#/people/${c.id}"><b>${c.name}</b><small>${what}</small></a>
@@ -291,16 +347,32 @@ function emailCount(parts) { return parts.filter((p) => !p.note).length; }
 
 const draft = { id: '', summaryOn: false, summary: '', editing: false, tasks: [], dates: [], thread: false, busy: false, again: false, note: '' };
 
+/**
+ * In a recorded group conversation Claude names whoever owes a task: the
+ * person of that name who was there, or the request's own person.
+ */
+function taskPerson(r, who) {
+  const rec = recordingOf(r);
+  const w = String(who || '').trim().toLowerCase();
+  if (!rec || !w) return r.contactId;
+  const people = model.recPeople(rec);
+  const hit = people.find((c) => String(c.name || '').toLowerCase() === w) ||
+    people.find((c) => (firstName(c.name) || '').toLowerCase() === w) ||
+    people.find((c) => String(c.name || '').toLowerCase().split(/\s+/).includes(w));
+  return hit ? hit.id : r.contactId;
+}
+
 function loadDraft(r) {
   if (draft.id === r.id) return;
   const s = model.claudeSuggestions(r);
   Object.assign(draft, {
     id: r.id,
-    summaryOn: r.kind === 'Summarize' && !!String(r.summary || '').trim(),
+    summaryOn: r.kind !== 'Brief me' && !!String(r.summary || '').trim(),
     summary: String(r.summary || ''),
     editing: false,
     tasks: s.tasks.filter((t) => typeof t === 'object' && t.title).map((t) => ({
-      on: true, title: String(t.title), owner: t.owner === 'Them' ? 'Them' : 'Me', due: parseYmd(t.due) ? t.due : '', why: String(t.why || '')
+      on: true, title: String(t.title), owner: t.owner === 'Them' ? 'Them' : 'Me', due: parseYmd(t.due) ? t.due : '', why: String(t.why || ''),
+      contactId: t.owner === 'Them' ? taskPerson(r, t.who) : r.contactId
     })),
     dates: s.dates.filter((d) => typeof d === 'object' && d.name && parseYmd(d.date)).map((d) => ({
       on: true, name: String(d.name), date: d.date, time: /^\d{1,2}:\d{2}$/.test(String(d.time || '')) ? d.time : '', why: String(d.why || '')
@@ -314,7 +386,8 @@ function chosenCount() {
 }
 
 function ownerWords(t, c) {
-  return t.owner === 'Them' ? (firstName(c && c.name) || 'They') + ' owes' : 'You owe';
+  const p = t.contactId ? model.getLive('Contacts', t.contactId) : null;
+  return t.owner === 'Them' ? (firstName((p || c) && (p || c).name) || 'They') + ' owes' : 'You owe';
 }
 
 function dateWords(d) {
@@ -330,6 +403,14 @@ function sourceCard(r, c, i, parts, desktop) {
     return h`<section class="claude-source">
       <p class="meta">${c.name} · from everything Skyway has logged</p>
       <b>Briefing</b>
+    </section>`;
+  }
+  if (r.kind === 'Transcript') {
+    const rec = recordingOf(r);
+    return h`<section class="claude-source">
+      <p class="meta">${recordingLine(r)}</p>
+      <b>${aboutWords(r, i)}</b>
+      ${rec ? h`<a class="ext" href="#/transcript/${rec.id}">Read the transcript</a>` : ''}
     </section>`;
   }
   const n = emailCount(parts);
@@ -356,7 +437,7 @@ function summarySection(r, c) {
     <div class="sug-item">
       <input type="checkbox" id="sug-sum" data-sug="summary" ${draft.summaryOn ? 'checked' : ''}>
       <div class="sug-main">
-        <label for="sug-sum"><b>Save to this email’s history</b></label>
+        <label for="sug-sum"><b>${r.kind === 'Transcript' ? 'Save to the meeting in their history' : 'Save to this email’s history'}</b></label>
         ${draft.editing ? h`<textarea name="summary" rows="5" data-sumtext aria-label="Summary">${draft.summary}</textarea>`
     : h`<p class="sug-text">${draft.summary}</p>`}
         <button type="button" class="ext" data-act="edit-summary">${draft.editing ? 'Done editing' : 'Edit summary'}</button>
@@ -503,9 +584,9 @@ export const claudeView = {
     const body = st === 'Ready' ? readyBody(r, c, i, parts, desktop) : (st === 'Done' || st === 'Skipped' ? reviewed(r, c) : notReady(r, c));
     if (desktop) {
       const n = emailCount(parts);
-      const head = r.kind === 'Brief me' ? 'Briefing on ' + c.name : (i && i.subject) || 'An email with ' + c.name;
+      const head = r.kind === 'Brief me' ? 'Briefing on ' + c.name : (r.kind === 'Transcript' ? aboutWords(r, i) : (i && i.subject) || 'An email with ' + c.name);
       const meta = r.kind === 'Brief me' ? 'From everything Skyway has logged with ' + (firstName(c.name) || c.name)
-        : [n ? plural(n, 'email') : '', emailLine(i, c)].filter(Boolean).join(' · ');
+        : (r.kind === 'Transcript' ? recordingLine(r) : [n ? plural(n, 'email') : '', emailLine(i, c)].filter(Boolean).join(' · '));
       return h`<div class="page wide claude-desk">
         <p class="crumbs"><a href="#/people">People</a> › <a href="#/people/${c.id}">${c.name}</a></p>
         ${topHead({ title: head })}
@@ -553,7 +634,8 @@ export const claudeView = {
     if (!r) return;
     const note = String(form.note.value || '').trim();
     draft.again = false;
-    const body = r.kind === 'Brief me' ? { kind: 'Brief me', contactId: r.contactId } : { kind: 'Summarize', interactionId: r.interactionId };
+    const body = r.kind === 'Brief me' ? { kind: 'Brief me', contactId: r.contactId } :
+      { kind: r.kind === 'Transcript' ? 'Transcript' : 'Summarize', interactionId: r.interactionId };
     await askClaude(Object.assign(body, { again: r.id, note }));
     if (/^#\/claude\//.test(location.hash) && !/\/copy$/.test(location.hash)) ui.back(backTo(r));
   },
@@ -666,8 +748,8 @@ export const claudeCopyView = {
       ${sheetHead({ title, close: backTo(r) })}
       <div class="sheet-body stack">
         <section class="claude-source">
-          <p class="meta">${r.kind === 'Brief me' ? c.name + ' · from everything Skyway has logged' : emailLine(i, c)}</p>
-          <b>${r.kind === 'Brief me' ? 'Briefing' : (i && i.subject) || '(No subject)'}</b>
+          <p class="meta">${r.kind === 'Brief me' ? c.name + ' · from everything Skyway has logged' : (r.kind === 'Transcript' ? recordingLine(r) : emailLine(i, c))}</p>
+          <b>${r.kind === 'Brief me' ? 'Briefing' : (r.kind === 'Transcript' ? aboutWords(r, i) : (i && i.subject) || '(No subject)')}</b>
         </section>
         ${d.online && st !== 'Failed' ? '' : h`<div class="note ${d.online ? '' : 'warn'}"><span>${icon(d.online ? 'clock' : 'cloudOff', 18)}</span><div>
           <p><b>${d.online ? 'Your desktop is on' : (d.everSeen ? 'Your desktop is offline' : 'Your desktop isn’t set up for Claude yet')}</b></p>
@@ -677,7 +759,8 @@ export const claudeCopyView = {
         <ol class="copy-steps">
           <li><span class="num">1</span><div><b>Copy the request</b>
             <p class="muted small">${r.kind === 'Brief me' ? 'What Skyway knows about ' + first + ', and instructions for Claude.'
-    : 'The email, ' + first + '’s history in Skyway, and instructions for Claude.'}</p>
+    : (r.kind === 'Transcript' ? 'The transcript, what Skyway knows about ' + first + ', and instructions for Claude.'
+      : 'The email, ' + first + '’s history in Skyway, and instructions for Claude.')}</p>
             ${copy.error ? h`<p class="small danger-text">${copy.error}</p>` : ''}
             <button type="button" class="btn small" data-act="copy-request" ${copy.prompt ? '' : 'disabled'}>${icon('copy', 16)}${copy.loading ? 'Getting it ready…' : (copy.copied ? 'Copied' : 'Copy request')}</button>
             ${copy.partial ? h`<p class="muted small">The Claude app gets this St. Thomas email’s first lines; your desktop has the full text.</p>` : ''}</div></li>
@@ -788,11 +871,15 @@ function claudeRows() {
 /** The card on the main Settings screen. */
 export function claudeSettingsCard() {
   const st = claudeState();
-  const tone = st.tone === 'warn' ? 'late' : (st.tone === 'ok' ? 'soon' : 'quiet');
+  const rec = recordingsState();
+  const tone = st.tone === 'warn' || rec.tone === 'warn' ? 'late' : (st.tone === 'ok' || rec.tone === 'ok' ? 'soon' : 'quiet');
+  const label = st.tone === 'warn' || rec.tone === 'warn' ? 'Check' : (st.tone === 'ok' || rec.tone === 'ok' ? 'On' : 'Off');
   return h`<section class="card" id="claude">
-    <div class="card-head"><h2>Claude and recordings</h2>${chip(st.chip, tone)}</div>
-    <p class="card-body muted small">Optional. Summaries, briefings and suggested tasks from Claude, on your desktop with your Claude plan.</p>
-    ${setRow('Claude settings', st.text, h`<a class="btn small secondary" href="#/settings/claude">Open</a>`)}
+    <div class="card-head"><h2>Claude and recordings</h2>${chip(label, tone)}</div>
+    <p class="card-body muted small">Optional. Summaries and suggested tasks from Claude, and transcripts of meetings you record, all on your desktop.</p>
+    ${setRow('Claude summaries', st.text)}
+    ${setRow('Meeting recordings', rec.text)}
+    <div class="card-body"><a class="btn small secondary" href="#/settings/claude">Open settings</a></div>
   </section>`;
 }
 
@@ -806,7 +893,7 @@ export const claudeSettingsView = {
       <section class="block"><h2 class="group-label">Claude summaries and tasks</h2>
         <div class="card">${sync.brainAtLeast('1.6.0') ? claudeRows() : h`<p class="card-body muted">${claudeState().text}</p>`}</div></section>
       <section class="block"><h2 class="group-label">Meeting recordings</h2>
-        <div class="card"><p class="card-body muted small">Transcripts of meetings you record come with step 9 of the setup guide.</p></div></section>
+        <div class="card">${recordingsRows()}</div></section>
       <section class="card">
         <div class="card-head"><h2>One setting in Claude itself</h2></div>
         <p class="card-body">In the Claude app, open Settings › Privacy and turn off Help improve Claude. Then what you summarize isn’t used for training and is kept for 30 days. The same setting covers Claude Code on your desktop.</p>
@@ -819,12 +906,12 @@ export const claudeSettingsView = {
     await store.save('Settings', { id: key, value: el.value });
     toast('Saved. Your other devices get it at their next sync.');
   },
-  act: {
+  act: Object.assign({}, recordingsSettingActs, {
     async 'toggle-setting'(el) {
       const key = el.dataset.key;
       const on = !model.settingBool(key);
       await store.save('Settings', { id: key, value: on ? 'TRUE' : 'FALSE' });
       toast(on ? 'On. Summarize and Brief me show on people’s pages.' : 'Off. The buttons are gone and nothing goes to Claude.');
     }
-  }
+  })
 };

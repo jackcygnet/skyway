@@ -1,16 +1,18 @@
-// Skyway app · the review queue: new email addresses to add, link or ignore,
-// emails that might need a reply, and possible duplicates. Also the screens
-// for linking an address to someone you know, and the email filters.
+// Skyway app · the review queue: Claude's answers, recordings to check, new
+// email addresses to add, link or ignore, emails that might need a reply,
+// and possible duplicates. Also the screens for linking an address to
+// someone you know, and the email filters.
 
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import * as model from '../model.js';
 import * as actions from '../actions.js';
 import { ui, toast } from '../main.js';
-import { h, fmtDate, fmtAgo, plural, firstName, matchesQuery, safeUrl, validEmail, emailDomain, SHARED_MAIL_DOMAINS, sourceLabel } from '../util.js';
+import { h, fmtDate, fmtAgo, plural, firstName, matchesQuery, safeUrl, validEmail, emailDomain, SHARED_MAIL_DOMAINS, sourceLabel, personName } from '../util.js';
 import { icon } from '../icons.js';
 import { avatar, topHead, subHead, empty, chip } from './parts.js';
 import { reviewCard as claudeCard } from './claude.js';
+import { recordingCard, recordingActs } from './recordings.js';
 
 /* --------------------------------------------------------- Gmail status */
 // What the brain says about Gmail: whether it's reading, its last check,
@@ -70,7 +72,7 @@ export function checkWords(c) {
 /* ---------------------------------------------------------------- parts */
 
 function senderName(r) {
-  return String(r.displayName || '').trim() || String(r.email || '').split('@')[0];
+  return personName(r.displayName, r.email, false) || String(r.email || '').split('@')[0];
 }
 
 function senderMeta(r) {
@@ -91,7 +93,7 @@ function sameWords(a, b) {
 
 /** Why Skyway thinks a new address is this person, in a few words. */
 function matchReason(r, c) {
-  const { a, b } = sameWords(r.displayName, c.name);
+  const { a, b } = sameWords(senderName(r), c.name);
   let why = '';
   if (a.length && a.join(' ') === b.join(' ')) why = 'Same name.';
   else if (a.length >= 2 && b.length >= 2 && a[0] === b[0] && a[a.length - 1].charAt(0) === b[b.length - 1].charAt(0)) why = 'Same first name and last initial.';
@@ -119,7 +121,7 @@ function ignoreChoices(r) {
 function senderCard(r) {
   const s = suggestionFor(r);
   const name = senderName(r);
-  const add = '#/people/new?rq=' + encodeURIComponent(r.id) + '&name=' + encodeURIComponent(r.displayName || '') + '&email=' + encodeURIComponent(r.email);
+  const add = '#/people/new?rq=' + encodeURIComponent(r.id) + '&name=' + encodeURIComponent(personName(r.displayName, r.email, false)) + '&email=' + encodeURIComponent(r.email);
   return h`<article class="card qcard" data-id="${r.id}">
     <div class="qhead">${avatar({ name })}
       <div class="main"><b>${name}</b><small>${r.email}</small></div></div>
@@ -205,7 +207,8 @@ export const reviewView = {
     const unsure = model.unsureEmails();
     const dupes = model.duplicatePairs();
     const claude = model.claudeReady();
-    const none = !senders.length && !unsure.length && !dupes.length && !claude.length;
+    const recs = sync.brainAtLeast('1.7.0') ? model.recordingsInQueue() : [];
+    const none = !senders.length && !unsure.length && !dupes.length && !claude.length && !recs.length;
     const canCheck = sync.brainAtLeast('1.3.0') && model.settingBool('gmailOn');
     // On a phone the button is just an icon, so the title has room.
     const actionsEl = !canCheck ? '' : desktop ?
@@ -213,18 +216,19 @@ export const reviewView = {
       h`<button class="iconbtn ${gmail.checking ? 'spin' : ''}" data-act="check-gmail" aria-label="Check Gmail now" title="Check Gmail now" ${gmail.checking ? 'disabled' : ''}>${icon('refresh', 22)}</button>`;
     return h`<div class="page">
       ${desktop ? topHead({ title: 'Review queue', actions: actionsEl }) : subHead({ title: 'Review queue', back: '#/more', actions: actionsEl })}
-      <p class="lede muted">People who emailed or met with you but aren’t contacts yet, emails that might need a reply, and possible duplicates.</p>
+      <p class="lede muted">People who emailed or met with you but aren’t contacts yet, emails that might need a reply, possible duplicates, and anything from Claude or your recordings.</p>
       ${skippedStrip()}
       ${gmailNote()}
       ${none ? h`<div class="card">${empty('All caught up', 'New people show up here as Skyway reads your email and calendar. Nothing is added to your contacts until you say so.')}</div>` : ''}
       ${section('From Claude', claude.length, claude.map(claudeCard))}
+      ${section('Recordings', recs.length, recs.map(recordingCard))}
       ${section('New senders', senders.length, senders.map(senderCard))}
       ${section('Reply needed?', unsure.length, unsure.slice(0, 30).map(unsureCard))}
       ${section('Possible duplicates', dupes.length, dupes.map(dupeCard))}
     </div>`;
   },
   mount() { loadGmailStatus(false); },
-  act: {
+  act: Object.assign({}, recordingActs, {
     'ignore-open'(el) {
       ignoring.id = ignoring.id === el.dataset.id ? '' : el.dataset.id;
       ui.render();
@@ -268,7 +272,7 @@ export const reviewView = {
         toast(err.message, { warn: true, ms: 7000 });
       }
     }
-  }
+  })
 };
 
 /* ------------------------------------------------------------ link screen */

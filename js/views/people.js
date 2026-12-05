@@ -7,13 +7,15 @@ import * as stats from '../stats.js';
 import * as sync from '../sync.js';
 import { ui, toast } from '../main.js';
 import {
-  h, fmtDate, fmtDay, plural, matchesQuery, describeCadence, firstName, safeUrl, fmtBirthday, ymdOf, sourceLabel, oneDrivePath
+  h, fmtDate, fmtDay, plural, matchesQuery, describeCadence, firstName, safeUrl, fmtBirthday, ymdOf, sourceLabel, oneDrivePath,
+  formatPhone, phoneHref
 } from '../util.js';
 import { icon, typeIcon } from '../icons.js';
 import * as actions from '../actions.js';
 import { avatar, chip, personRow, empty, subHead, peopleCount } from './parts.js';
 import { skipAllPast } from './pastHistory.js';
 import { emailClaudeBlock, emailClaudeLink, briefSection, claudeActs, claudeSubmit, claudeInput } from './claude.js';
+import { transcriptLink } from './recordings.js';
 
 /* ---------------------------------------------------------------- list */
 
@@ -145,7 +147,7 @@ function historyEntry(i, c) {
   const ev = i.eventId ? model.getLive('Events', i.eventId) : null;
   const others = groupOthers(i);
   const link = safeUrl(i.link);
-  const meta = [fmtDay(i.occurredAt), emailWords(i, c) || i.type || 'Logged'].filter(Boolean).join(' · ');
+  const meta = [fmtDay(i.occurredAt), emailWords(i, c) || i.type || 'Logged', model.recordingFor(i.id) ? 'Recorded' : ''].filter(Boolean).join(' · ');
   return h`<article class="entry">
     <span class="entry-icon">${icon(typeIcon(i.type), 18)}</span>
     <div class="entry-body">
@@ -160,6 +162,7 @@ function historyEntry(i, c) {
         ${i.countsAsCheckIn === false && i.replyStatus !== 'Reply owed' && i.replyStatus !== 'Unsure' ? chip('Not a check-in', 'quiet') : ''}
         ${replyButtons(i)}
         ${emailClaudeLink(i)}
+        ${transcriptLink(i)}
         ${link ? h`<a class="ext" href="${link}" target="_blank" rel="noopener">Open ${i.type === 'Email' ? 'email' : (i.source === 'Calendar' ? 'meeting link' : 'link')}${icon('external', 14)}</a>` : ''}
         ${copyButton(i)}
         <a class="ext" href="#/log?iid=${i.id}">${i.source === 'Calendar' && !i.notes ? 'Add notes' : 'Edit'}</a>
@@ -281,7 +284,7 @@ function backgroundCard(c) {
   const emails = (c.emails || []).filter(Boolean);
   const body = [
     kv(emails.length > 1 ? 'Email addresses' : 'Email', emails.length ? h`${emails.map((e) => h`<a href="mailto:${e}">${e}</a><br>`)}` : ''),
-    kv('Phone', c.phone ? h`<a href="tel:${String(c.phone).replace(/[^\d+]/g, '')}">${c.phone}</a>` : ''),
+    kv('Phone', c.phone ? (phoneHref(c.phone) ? h`<a href="${phoneHref(c.phone)}">${formatPhone(c.phone)}</a>` : formatPhone(c.phone)) : ''),
     kv('LinkedIn', linkedIn ? h`<a href="${linkedIn}" target="_blank" rel="noopener">Profile${icon('external', 14)}</a>` : ''),
     kv('City', c.city),
     kv('How you met', c.howMet),

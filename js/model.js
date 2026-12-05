@@ -35,9 +35,9 @@ export const DEFAULTS = {
   'cadence.Inner circle': '6w', 'cadence.Core': '3m', 'cadence.Network': '6m',
   'cadence.On file': 'none', overdueNudgeDays: '14', replyOwedDays: '3', briefingsEnabled: 'TRUE',
   briefingHour: '7', largeEventSize: '9', recurringEventsCount: 'FALSE', skipBulk: 'TRUE',
-  overrideLabel: 'Skyway', lockMinutes: '5', healthQuietDays: '2', weeklyBackup: 'TRUE', brainUrl: '', appUrl: '',
+  overrideLabel: 'Skyway', healthQuietDays: '2', weeklyBackup: 'TRUE', brainUrl: '', appUrl: '',
   notDuplicates: '', gmailOn: 'TRUE', myAddresses: '', historyYears: '2',
-  claudeOn: 'FALSE', claudeModel: 'sonnet', claudeOffer: 'TRUE',
+  claudeOn: 'FALSE', claudeModel: 'sonnet', claudeOffer: 'TRUE', recordingsOn: 'FALSE', recordingsVoiceReset: '',
   replyWords: 'let me know; can you; could you; would you; are you free; are you available; when works; what works; does that work; your thoughts; what do you think; please send; please confirm; please reply; get back to me; hear back'
 };
 
@@ -451,7 +451,8 @@ export function reviewCounts() {
     const unsure = unsureEmails().length;
     const dupes = duplicatePairs().length;
     const claude = claudeReady().length;
-    return { senders, unsure, dupes, claude, total: senders + unsure + dupes + claude };
+    const recordings = recordingsToReview().length;
+    return { senders, unsure, dupes, claude, recordings, total: senders + unsure + dupes + claude + recordings };
   });
 }
 
@@ -616,14 +617,15 @@ function claudeIndex() {
     const byEmail = new Map();
     const byPerson = new Map();
     claudeRequests().forEach((r) => {
-      if (r.kind === 'Summarize' && r.interactionId && !byEmail.has(r.interactionId)) byEmail.set(r.interactionId, r);
+      // Summarize (an email) and Transcript (a recorded conversation) are both about one history entry.
+      if ((r.kind === 'Summarize' || r.kind === 'Transcript') && r.interactionId && !byEmail.has(r.interactionId)) byEmail.set(r.interactionId, r);
       if (r.kind === 'Brief me' && r.contactId && !byPerson.has(r.contactId)) byPerson.set(r.contactId, r);
     });
     return { byEmail, byPerson };
   });
 }
 
-/** The newest request about an email. */
+/** The newest request about an email, or a recorded conversation. */
 export function claudeForEmail(interactionId) { return claudeIndex().byEmail.get(interactionId) || null; }
 
 /** The newest briefing about a person. */
@@ -646,7 +648,7 @@ export function claudeSuggestions(r) {
 export function claudeWhat(r) {
   const s = claudeSuggestions(r);
   const parts = [];
-  if (String((r && r.summary) || '').trim()) parts.push(r.kind === 'Brief me' ? 'a briefing' : 'a summary');
+  if (String((r && r.summary) || '').trim()) parts.push(r && r.kind === 'Brief me' ? 'a briefing' : 'a summary');
   if (s.tasks.length) parts.push(plural(s.tasks.length, 'task'));
   if (s.dates.length) parts.push(plural(s.dates.length, 'date'));
   if (!parts.length) return 'Nothing to add';
@@ -676,6 +678,117 @@ export function claudeThisMonth() {
   const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   return live('Claude').filter((r) => ['Ready', 'Done', 'Skipped'].includes(r.status) &&
     Date.parse(r.finishedAt || r.requestedAt || '') >= start).length;
+}
+
+/* ------------------------------------------------------------ recordings */
+// Step 9: conversations you recorded, transcribed on your desktop. The brain
+// keeps them on its Recordings tab, and the app changes them only through
+// the brain's requests.
+
+export function recordingsOn() { return settingBool('recordingsOn'); }
+
+export function recStatusOf(r) { return (r && r.status) || 'Waiting'; }
+
+function byRecorded(a, b) {
+  return String(b.recordedAt || b.createdAt || '').localeCompare(String(a.recordedAt || a.createdAt || ''));
+}
+
+/** Recordings on their way, waiting for you, or that didn't work. Newest first. */
+export function recordingsInQueue() {
+  return memo('rec-queue', () => live('Recordings')
+    .filter((r) => ['Waiting', 'Transcribing', 'Ready', 'Failed'].includes(recStatusOf(r))).sort(byRecorded));
+}
+
+/** The ones that need you: Ready to check, or Failed. */
+export function recordingsToReview() {
+  return memo('rec-review', () => recordingsInQueue().filter((r) => ['Ready', 'Failed'].includes(recStatusOf(r))));
+}
+
+/** A recording your desktop is still working on, so the app looks for news more often. */
+export function recordingsBusy() {
+  return recordingsInQueue().some((r) => ['Waiting', 'Transcribing'].includes(recStatusOf(r)));
+}
+
+/** The saved recordings a history entry has: usually one, more if a meeting was recorded in parts. Oldest first. */
+export function recordingsFor(interactionId) {
+  const idx = memo('rec-index', () => {
+    const m = new Map();
+    live('Recordings').filter((r) => recStatusOf(r) === 'Saved')
+      .sort((a, b) => String(a.recordedAt || '').localeCompare(String(b.recordedAt || '')))
+      .forEach((r) => {
+        (r.interactionIds || []).forEach((id) => {
+          if (!id) return;
+          if (!m.has(id)) m.set(id, []);
+          m.get(id).push(r);
+        });
+      });
+    return m;
+  });
+  return (interactionId && idx.get(interactionId)) || [];
+}
+
+/** The saved recording a history entry belongs to (the first, if it has more), or null. */
+export function recordingFor(interactionId) { return recordingsFor(interactionId)[0] || null; }
+
+function parseJson(s, dflt) {
+  try {
+    const v = JSON.parse(s || '');
+    return v === null || v === undefined ? dflt : v;
+  } catch (err) {
+    return dflt;
+  }
+}
+
+/** The voices your desktop heard: [{ label, seconds, share, quote, you }]. */
+export function recSpeakers(r) {
+  const v = parseJson(r && r.speakers, []);
+  return Array.isArray(v) ? v.filter((s) => s && typeof s === 'object' && s.label) : [];
+}
+
+/** Who each speaker is: { "Speaker 1": "me" | "other" | a contact id }. */
+export function recLabels(r) {
+  const v = parseJson(r && r.labels, {});
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+/** The people a saved recording was with. */
+export function recPeople(r) {
+  return ((r && r.contactIds) || []).map((id) => getLive('Contacts', id)).filter(Boolean);
+}
+
+/** A speaker's name for the screen: You, the person's name, or their number. */
+export function speakerName(label, labels) {
+  const v = (labels || {})[label];
+  if (v === 'me') return 'You';
+  if (v && v !== 'other') {
+    const c = getLive('Contacts', v);
+    if (c) return c.name;
+  }
+  return label;
+}
+
+/** "Coffee with Maria Okafor", from the meeting you chose, or who it was with. */
+export function recTitle(r) {
+  const e = r && r.eventId ? getLive('Events', r.eventId) : null;
+  if (e && e.name) return e.name;
+  const people = recPeople(r);
+  return people.length ? 'Conversation with ' + people.map((c) => c.name).join(', ') : 'Recorded conversation';
+}
+
+/**
+ * How your desktop last reported about recordings, as of this device's last
+ * sync. It looks every 5 minutes, so it counts as online if it looked in the
+ * 15 minutes before that sync.
+ */
+export function recDesktop() {
+  const d = store.meta('recordings') || {};
+  const seen = Date.parse(d.seenAt || '');
+  const at = Date.parse(store.meta('recordingsAt') || '') || Date.now();
+  const online = !isNaN(seen) && at - seen < 15 * 60000;
+  return {
+    on: recordingsOn(), known: !!store.meta('recordings'), seenAt: d.seenAt || '', everSeen: !isNaN(seen), online,
+    ready: online && !!d.ready, engine: d.engine || '', problem: d.problem || '', voice: !!d.voice, version: d.version || ''
+  };
 }
 
 /* ------------------------------------------------------------------- misc */

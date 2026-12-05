@@ -2,7 +2,6 @@
 
 import * as store from './store.js';
 import * as sync from './sync.js';
-import * as lock from './lock.js';
 import * as model from './model.js';
 import { h, fmtTime } from './util.js';
 import { icon } from './icons.js';
@@ -19,10 +18,11 @@ import mergeView from './views/merge.js';
 import { reviewView, linkView, filtersView } from './views/review.js';
 import moreView from './views/more.js';
 import dashboardView from './views/dashboard.js';
-import { settingsView, addDeviceView, changePinView, recoveryView, collectorConnectView } from './views/settings.js';
+import { settingsView, addDeviceView, collectorConnectView } from './views/settings.js';
 import syncView from './views/syncView.js';
 import { claudeView, claudeCopyView, claudeSettingsView } from './views/claude.js';
-import { connectView, pinSetupView, recoveryShowView, lockView, resetView, firstSyncView, disconnectedView } from './views/onboarding.js';
+import { recordingView, transcriptView } from './views/recordings.js';
+import { connectView, firstSyncView, disconnectedView } from './views/onboarding.js';
 
 const appEl = document.getElementById('app');
 const desktopMq = window.matchMedia('(min-width: 900px)');
@@ -57,10 +57,7 @@ export const ui = {
   toast,
   ask,
   pendingConnect: null,
-  onboarding: null,
-  resetting: false,
-  resettingPin: false,
-  recoveryToShow: null
+  onboarding: null
 };
 
 /* ---------------------------------------------------------------- routes */
@@ -97,25 +94,21 @@ function resolve(route) {
     case 'settings':
       if (b === 'add-device') return addDeviceView;
       if (b === 'collector') return collectorConnectView;
-      if (b === 'pin') return changePinView;
-      if (b === 'recovery') return recoveryView;
       if (b === 'claude') return claudeSettingsView;
       return settingsView;
     case 'sync': return syncView;
     case 'claude': return c === 'copy' ? claudeCopyView : claudeView;
+    case 'recording': return recordingView;
+    case 'transcript': return transcriptView;
     default: return today;
   }
 }
 
-/* Which screen to show before the app proper: connect, PIN, lock. */
+/* Which screen to show before the app proper: connect, or the first download. */
 function gate() {
   if (ui.onboarding) return ui.onboarding;
   if (store.meta('disconnected')) return disconnectedView;
   if (!sync.connected()) return connectView;
-  if (!lock.hasPin()) return pinSetupView;
-  if (store.meta('needsRecoveryShown')) return recoveryShowView;
-  if (ui.resettingPin) return pinSetupView;
-  if (lock.isLocked()) return ui.resetting ? resetView : lockView;
   if (!store.meta('lastSyncAt') && !store.meta('skipFirstSync')) return firstSyncView;
   return null;
 }
@@ -214,7 +207,6 @@ function sidebar(active) {
       <a class="side-sync ${l.warn ? 'warn' : ''}" href="#/sync">${icon(l.icon, 16)}<span>${l.text}${l.when ? ' · ' + l.when : ''}</span></a>
       <div class="side-buttons">
         <a class="btn small ghost ${active === 'settings' ? 'on' : ''}" href="#/settings">${icon('sliders', 16)}Settings</a>
-        <button class="btn small ghost" data-act="lock">${icon('lock', 16)}Lock</button>
       </div>
     </div>
   </aside>`;
@@ -246,7 +238,6 @@ function eventBanner() {
 const globalActs = {
   go: (el) => ui.go(el.dataset.to),
   back: (el) => ui.back(el.dataset.fallback),
-  lock: () => { lock.lockNow(); },
   'sync-now': () => { sync.syncNow(); toast('Syncing…'); },
   'end-event-mode': async () => {
     await store.setMeta({ eventMode: undefined });
@@ -403,7 +394,6 @@ async function disconnected(code, message) {
   const lost = store.pendingCount();
   await store.wipe();
   await store.setMeta({ disconnected: { code, message, lost, at: new Date().toISOString() } });
-  lock.lockNow();
   render();
 }
 
@@ -420,8 +410,12 @@ async function boot() {
     if (store.meta('disconnected')) await store.setMeta({ disconnected: undefined });
     if (sync.connected()) ui.onboarding = connectView;
   }
-  lock.startAutoLock(() => model.settingNum('lockMinutes'));
-  lock.onLockChange(() => render());
+  // Skyway no longer has a PIN. Forget what earlier versions kept for it on this device.
+  const pinKeys = ['pin', 'recovery', 'pinFails', 'lockoutUntil', 'needsRecoveryShown'];
+  if (pinKeys.some((k) => store.meta(k) !== undefined)) {
+    await store.setMeta(Object.fromEntries(pinKeys.map((k) => [k, undefined])));
+  }
+  try { localStorage.removeItem('skyway.activeAt'); } catch (err) { /* private mode */ }
   store.subscribe(requestRender);
   sync.onStatus(() => {
     const view = current.view;

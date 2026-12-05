@@ -261,12 +261,26 @@ export function claudeItems(req, choice) {
     items.push({ t: 'Interactions', r: { id: req.interactionId, aiSummary: summary } });
     added.summary = true;
   }
+  if (summary && req.kind === 'Transcript') {
+    // A recorded conversation with several people is in each one's history: the summary goes on every entry.
+    const rec = model.recordingFor(req.interactionId);
+    const ids = rec && rec.interactionIds && rec.interactionIds.length ? rec.interactionIds : [req.interactionId];
+    ids.forEach((id) => {
+      if (model.getLive('Interactions', id)) items.push({ t: 'Interactions', r: { id, aiSummary: summary } });
+    });
+    added.summary = items.length > 0;
+  }
+  const rec = req.kind === 'Transcript' ? model.recordingFor(req.interactionId) : null;
   (choice.tasks || []).forEach((t) => {
     const title = String(t.title || '').trim();
     if (!title) return;
+    const who = t.contactId && model.getLive('Contacts', t.contactId) ? t.contactId : req.contactId;
+    // A task for someone else in a recorded group conversation points to their own entry for it.
+    const n = rec && who !== req.contactId ? (rec.contactIds || []).indexOf(who) : -1;
+    const from = n >= 0 && (rec.interactionIds || [])[n] ? rec.interactionIds[n] : req.interactionId;
     items.push({ t: 'Tasks', r: {
-      contactId: req.contactId, title, owner: t.owner === 'Them' ? 'Them' : 'Me', dueAt: parseYmd(t.due) ? t.due : '',
-      status: 'Open', source: 'Claude', interactionId: req.interactionId || '', notes: String(t.why || '').trim()
+      contactId: who, title, owner: t.owner === 'Them' ? 'Them' : 'Me', dueAt: parseYmd(t.due) ? t.due : '',
+      status: 'Open', source: 'Claude', interactionId: from || '', notes: String(t.why || '').trim()
     } });
     added.tasks++;
   });

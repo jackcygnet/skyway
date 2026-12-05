@@ -6,7 +6,7 @@ import * as model from '../model.js';
 import { ui, toast, ask } from '../main.js';
 import {
   h, newId, nowIso, randomHex, fmtWhen, toLocalInput, fromLocalInput, addDays, addMonths, todayYmd,
-  cadenceSpan, firstName, defaultSortName, fmtDate, plural
+  cadenceSpan, firstName, defaultSortName, fmtDate, plural, personName as tidyName
 } from '../util.js';
 import { icon } from '../icons.js';
 import { attendanceItem } from '../actions.js';
@@ -212,7 +212,7 @@ async function save() {
     const groupId = draft.who.length > 1 ? 'grp_' + randomHex(6) : '';
     draft.who.forEach((cid) => {
       if (draft.newNames[cid]) {
-        const name = draft.newNames[cid];
+        const name = tidyName(draft.newNames[cid], '', true) || draft.newNames[cid];
         items.push({ t: 'Contacts', r: {
           id: cid, name, sortName: defaultSortName(name), tier: 'Network', source: 'App', howMet: ev ? ev.name : ''
         } });

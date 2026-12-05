@@ -317,8 +317,166 @@ export const SHARED_MAIL_DOMAINS = ['gmail.com', 'googlemail.com', 'yahoo.com', 
 
 export function matchesQuery(fields, q) {
   if (!q) return true;
-  const hay = fields.filter(Boolean).join(' \u0001 ').toLowerCase();
-  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+  const list = fields.filter(Boolean);
+  const hay = list.join(' \u0001 ').toLowerCase();
+  let digits = null;
+  return q.toLowerCase().split(/\s+/).map((w) => w.replace(/^[,;]+|[,;]+$/g, '')).filter(Boolean).every((w) => {
+    if (hay.includes(w)) return true;
+    // A phone number typed any way finds it written any other way.
+    const d = w.replace(/\D/g, '');
+    if (d.length < 3 || /[^\d\s().+-]/.test(w)) return false;
+    if (digits === null) digits = list.map((f) => String(f).replace(/\D/g, '')).join('|');
+    return digits.includes(d);
+  });
+}
+
+/* ------------------------------------------------------- people's names */
+// Email and calendars write names many ways: "Okafor, Maria", "Okafor, A.,
+// Maria", "OKAFOR, MARIA (Student)", "Dr. Maria Okafor, Esq.". Skyway keeps
+// one: Maria A. Okafor. Same rule as the brain (Gmail.gs personName_);
+// tests/names.json holds the cases both must pass.
+
+const NAME_SUFFIX_RE = /^(jr|sr|ii|iii|iv|v|vi)\.?$/i;
+const NAME_CRED_RE = /^(esq|j\.?\s?d|ph\.?\s?d|m\.?\s?d|mba|cpa|ll\.?\s?m|m\.?s\.?w|r\.?n|p\.?e|m\.?p\.?p|m\.?p\.?a)\.?$/i;
+const NAME_HONORIFIC_RE = /^(mr|mrs|ms|mx|dr|prof|professor|hon)\.?$/i;
+/** Names of firms, offices and groups, which keep their own order and capitals. */
+const NAME_ORG_RE = /(&|\b(llp|llc|pllc|p\.a|inc|corp|ltd|associates|group|firm|partners|university|college|school|county|department|dept|office|center|centre|foundation|association|committee|council|clinic|society|institute|services|union|agency|company|co)\b|\d)/i;
+const NAME_PARTICLES = ['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'du', 'la', 'le', 'dos', 'das'];
+const NAME_ROLE_WORDS = ['office', 'offices', 'service', 'services', 'admission', 'admissions', 'admin', 'info', 'help',
+  'support', 'team', 'desk', 'hr', 'career', 'careers', 'school', 'law', 'library', 'registrar', 'dean', 'alumni', 'events',
+  'news', 'mail', 'contact', 'hello', 'reply', 'noreply', 'notifications', 'billing', 'accounts', 'student', 'students', 'center'];
+
+/**
+ * A person's name the way Skyway keeps it. From email (typed false) it also
+ * drops tags like "(Student)", "via LinkedIn", titles and degrees, and falls
+ * back to an address like maria.okafor@… when there's no name. Typed names
+ * (typed true) only get their order and capitals fixed.
+ */
+export function personName(raw, email, typed) {
+  let s = String(raw === null || raw === undefined ? '' : raw).replace(/[\u0000-\u001F]/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^["'\u201C\u2018]+|["'\u201D\u2019]+$/g, '').trim();
+  if (!typed) {
+    if (s.indexOf('@') >= 0) s = '';
+    s = s.replace(/\s+via\s+.+$/i, '');
+    s = s.replace(/\s*[([][^)\]]*[)\]]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    s = s.replace(/\s+[|\u2013\u2014-]\s+.*$/, '').trim();
+    if (!s) s = nameFromAddress(email);
+  }
+  if (!s) return '';
+  if (NAME_ORG_RE.test(s)) return s;
+  let tail = '';
+  if (typed) {
+    const paren = /\s*(\([^()]*\))\s*$/.exec(s);
+    if (paren) {
+      tail = ' ' + paren[1];
+      s = s.slice(0, paren.index).trim();
+    }
+  }
+  const parts = s.split(',').map((p) => p.trim()).filter(Boolean);
+  const core = [], suffixes = [], creds = [];
+  parts.forEach((p, i) => {
+    if (i > 0 && NAME_SUFFIX_RE.test(p)) suffixes.push(p);
+    else if (i > 0 && NAME_CRED_RE.test(p)) creds.push(p);
+    else core.push(p);
+  });
+  let ordered;
+  if (core.length === 1) ordered = core[0];
+  else if (core.length === 2) ordered = core[1] + ' ' + core[0];
+  else if (core.length === 3 && /^([A-Za-z]\.?\s?)+$/.test(core[1])) {
+    ordered = core[2] + ' ' + core[1].replace(/([A-Za-z])\.?/g, '$1.').replace(/\s+/g, '') + ' ' + core[0];
+  } else ordered = core.slice(1).concat([core[0]]).join(' ');
+  const words = ordered.split(' ').filter(Boolean);
+  if (!typed) {
+    while (words.length > 1 && NAME_HONORIFIC_RE.test(words[0])) words.shift();
+    while (words.length > 1 && /^esq\.?$/i.test(words[words.length - 1])) words.pop();
+  }
+  const main = [];
+  let ends = [];
+  words.forEach((w, i) => {
+    if (i > 0 && NAME_SUFFIX_RE.test(w)) ends.push(w);
+    else main.push(w);
+  });
+  ends = ends.concat(suffixes).map(nameSuffix);
+  let out = main.concat(ends).join(' ');
+  const letters = out.replace(/[^A-Za-z\u00C0-\u024F]/g, '');
+  if (letters && (letters === letters.toUpperCase() || letters === letters.toLowerCase())) out = titleCaseName(out);
+  if (typed && creds.length) out += ', ' + creds.join(', ');
+  return (out + tail).trim();
+}
+
+function nameSuffix(w) {
+  const l = String(w).replace(/\./g, '').toLowerCase();
+  if (l === 'jr') return 'Jr.';
+  if (l === 'sr') return 'Sr.';
+  return l.toUpperCase();
+}
+
+/** "MCDONALD, KATE" reads as Kate McDonald; "DE LA CRUZ" as de la Cruz after a first name. */
+function titleCaseName(s) {
+  return String(s).split(' ').map((w, i) => {
+    const lower = w.toLowerCase();
+    if (NAME_SUFFIX_RE.test(lower)) return nameSuffix(lower);
+    if (i > 0 && NAME_PARTICLES.includes(lower)) return lower;
+    const t = lower.replace(/(^|[-'\u2019])([^-'\u2019])/g, (m, a, b) => a + b.toUpperCase());
+    return t.replace(/^Mc([a-z])/, (m, b) => 'Mc' + b.toUpperCase());
+  }).join(' ');
+}
+
+/** maria.okafor@… and maria_a_okafor@… read as names; jdoe@ and office.services@ don't. */
+function nameFromAddress(email) {
+  const local = String(email || '').split('@')[0].toLowerCase().replace(/\+.*$/, '');
+  if (!local || /[^a-z._-]/.test(local)) return '';
+  const bits = local.split(/[._-]+/).filter(Boolean);
+  if (bits.length < 2 || bits.length > 3) return '';
+  if (bits[0].length < 2 || bits[bits.length - 1].length < 2) return '';
+  if (bits.length === 3 && bits[1].length > 1) return '';
+  if (bits.some((b) => NAME_ROLE_WORDS.includes(b))) return '';
+  return bits.map((b) => (b.length === 1 ? b.toUpperCase() + '.' : titleCaseName(b))).join(' ');
+}
+
+/* --------------------------------------------------------- phone numbers */
+// However a number is typed (612-555-1234, 6125551234, (612) 555-1234,
+// +1 612 555 1234, 612.555.1234 x12), Skyway shows it one way:
+// (612) 555-1234 ext. 12. Numbers from other countries keep their own
+// spacing after the +. Text that isn't a number stays as written. Same rule
+// as the brain (Reminders.gs formatPhone_).
+
+/** { shown, tel } for a phone number, or null when the text isn't one. */
+export function splitPhone(raw) {
+  const s = String(raw === null || raw === undefined ? '' : raw).replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  let ext = '';
+  let main = s;
+  const m = /\s*(?:[,;#]|x\.?|ext\.?|extension)\s*(\d{1,6})\s*$/i.exec(s);
+  if (m) {
+    ext = m[1];
+    main = s.slice(0, m.index).trim();
+  }
+  if (/[A-Za-z]/.test(main)) return null;
+  const plus = main.charAt(0) === '+';
+  const digits = main.replace(/\(0\)/g, '').replace(/\D/g, '');
+  let us = '';
+  if (!plus && digits.length === 10) us = digits;
+  else if (digits.length === 11 && digits.charAt(0) === '1') us = digits.slice(1);
+  const extShown = ext ? ' ext. ' + ext : '';
+  const extTel = ext ? ',' + ext : '';
+  if (us) return { shown: '(' + us.slice(0, 3) + ') ' + us.slice(3, 6) + '-' + us.slice(6) + extShown, tel: '+1' + us + extTel };
+  if (!plus && digits.length === 7) return { shown: digits.slice(0, 3) + '-' + digits.slice(3) + extShown, tel: digits + extTel };
+  if (plus && digits.length >= 7 && digits.length <= 15) return { shown: main + extShown, tel: '+' + digits + extTel };
+  return null;
+}
+
+/** A phone number shown the one way Skyway writes it; anything else as typed. */
+export function formatPhone(raw) {
+  const s = String(raw === null || raw === undefined ? '' : raw).replace(/\s+/g, ' ').trim();
+  const p = splitPhone(s);
+  return p ? p.shown : s;
+}
+
+/** The tel: link for a phone number, or '' when it isn't one. */
+export function phoneHref(raw) {
+  const p = splitPhone(raw);
+  return p && p.tel ? 'tel:' + p.tel : '';
 }
 
 /**

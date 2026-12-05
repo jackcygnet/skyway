@@ -6,7 +6,7 @@ import * as sync from '../sync.js';
 import { ui, toast, ask } from '../main.js';
 import {
   h, newId, nowIso, todayYmd, splitList, validEmail, normalizeEmail, describeCadence, defaultSortName,
-  CADENCE_CHOICES, parseCadence, firstName
+  CADENCE_CHOICES, parseCadence, firstName, personName, formatPhone
 } from '../util.js';
 import { icon } from '../icons.js';
 import { attendanceItem, addedItems } from '../actions.js';
@@ -35,7 +35,8 @@ function init(route) {
     missing: editing && !c,
     eventId: ev ? ev.id : '',
     queueId: queued ? queued.id : '',
-    name: c ? c.name || '' : (route.q.get('name') || ''),
+    // A name from email may read “Okafor, Maria (Student)”; it arrives as Maria Okafor.
+    name: c ? c.name || '' : personName(route.q.get('name') || '', queuedEmail, !queued),
     orgName: c ? model.orgName(c.orgId) : '',
     title: c ? c.title || '' : '',
     whatTheyDo: c ? c.whatTheyDo || '' : '',
@@ -219,12 +220,13 @@ async function save() {
     }
   }
 
-  const name = draft.name.trim().replace(/\s+/g, ' ');
+  // “Okafor, Maria” typed or pasted is saved as Maria Okafor; numbers are written one way.
+  const name = personName(draft.name, '', true) || draft.name.trim().replace(/\s+/g, ' ');
   const rec = {
     id, name,
     sortName: draft.sortName.trim() || defaultSortName(name),
     emails, orgId,
-    phone: draft.phone.trim(), linkedIn: draft.linkedIn.trim(), city: draft.city.trim(),
+    phone: formatPhone(draft.phone), linkedIn: draft.linkedIn.trim(), city: draft.city.trim(),
     title: draft.title.trim(), whatTheyDo: draft.whatTheyDo.trim(), howMet: draft.howMet.trim(),
     introducedById: draft.introducedById === id ? '' : draft.introducedById,
     schools: draft.schools.split(/[;\n]/).map((x) => x.trim()).filter(Boolean),

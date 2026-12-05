@@ -1,4 +1,4 @@
-// Skyway app · More (phone): review queue, tasks, organizations, dashboard, settings, sync, lock.
+// Skyway app · More (phone): review queue, tasks, organizations, dashboard, settings, sync.
 
 import * as store from '../store.js';
 import * as sync from '../sync.js';
@@ -44,8 +44,6 @@ export default {
         <a class="row link ${s.warn ? 'warn' : ''}" href="#/sync"><span class="avatar square sm">${icon(s.icon, 18)}</span>
           <span class="main"><b>${s.title}</b>${s.detail ? h`<small>${s.detail}</small>` : ''}</span>
           <span class="chev">${icon('chevronRight', 18)}</span></a>
-        <button class="row link" data-act="lock"><span class="avatar square sm">${icon('lock', 18)}</span>
-          <span class="main"><b>Lock now</b></span></button>
         ${sheet ? h`<a class="row link" href="${sheet}" target="_blank" rel="noopener"><span class="avatar square sm">${icon('external', 18)}</span>
           <span class="main"><b>Open your Google Sheet</b></span></a>` : ''}
       </div>
