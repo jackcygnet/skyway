@@ -43,7 +43,7 @@ function replyItems() {
 }
 
 function eventLine(e) {
-  return [fmtTime(e.startAt), e.location].filter(Boolean).join(' · ');
+  return [model.eventTime(e), e.location].filter(Boolean).join(' · ');
 }
 
 /* --------------------------------------------------------------- cards */

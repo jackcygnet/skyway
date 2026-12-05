@@ -15,6 +15,7 @@ import { topHead, subHead, sheetHead, keypad, pinMachine, listenKeys, peopleCoun
 import { syncSummary } from './more.js';
 import { exportExcel } from './dashboard.js';
 import { gmail, loadGmailStatus, checkGmailNow, checkWords } from './review.js';
+import { claudeSettingsCard } from './claude.js';
 
 /* -------------------------------------------------------------- devices */
 // The device list lives in the Sheet's Devices tab, which never syncs, so
@@ -400,8 +401,8 @@ export const settingsView = {
     return h`<div class="page ${desktop ? 'wide' : ''}">
       ${desktop ? topHead({ title: 'Settings' }) : subHead({ title: 'Settings', back: '#/more' })}
       <div class="${desktop ? 'cols2' : 'stack'}">
-        <div class="stack">${desktop ? syncCard() : ''}${tiersCard()}${remindersCard()}${desktop ? '' : emailCard()}${desktop ? '' : collectorCard()}${desktop ? '' : pastCardSettings()}${securityCard()}</div>
-        <div class="stack">${desktop ? emailCard() : ''}${desktop ? collectorCard() : ''}${desktop ? pastCardSettings() : ''}${devicesCard()}${dataCard()}${aboutCard()}</div>
+        <div class="stack">${desktop ? syncCard() : ''}${tiersCard()}${remindersCard()}${desktop ? '' : emailCard()}${desktop ? '' : collectorCard()}${desktop ? '' : pastCardSettings()}${desktop ? '' : claudeSettingsCard()}${securityCard()}</div>
+        <div class="stack">${desktop ? emailCard() : ''}${desktop ? collectorCard() : ''}${desktop ? pastCardSettings() : ''}${desktop ? claudeSettingsCard() : ''}${devicesCard()}${dataCard()}${aboutCard()}</div>
       </div>
     </div>`;
   },

@@ -80,6 +80,7 @@ async function runOnce(full) {
   batch.forEach((e) => { (changes[e.t] = changes[e.t] || []).push(e.r); });
 
   let res = await authed(creds(), 'sync', { since, changes, limit: 1000 }, 120000);
+  const claude = res.claude;
   const known = store.meta('brainId');
   if (known && res.brainId && known !== res.brainId) {
     // A different brain answered (the Sheet was rebuilt). Start over from it.
@@ -103,8 +104,12 @@ async function runOnce(full) {
     tables,
     brainId: res.brainId,
     brainVersion: res.version,
-    lastSyncAt: new Date().toISOString()
+    lastSyncAt: new Date().toISOString(),
+    // Step 8: whether Claude summaries are on, and how your desktop last reported.
+    claude: claude || undefined,
+    claudeAt: claude ? new Date().toISOString() : undefined
   });
+  await flushClaudeFinishes();
   if (batch.length >= 400 || store.pendingCount() > 0) again = true;
   setStatus({
     state: 'idle', message: '', lastError: '',
@@ -148,6 +153,10 @@ export function start(handlers) {
   setInterval(() => {
     if (document.visibilityState === 'visible') syncNow();
   }, 5 * 60 * 1000);
+  // While Claude is working on something you just asked for, look for the answer every 20 seconds.
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && claudeWaiting()) syncNow();
+  }, 20000);
   lastPending = store.pendingCount();
 }
 
@@ -224,6 +233,67 @@ export function gmailCheck() { return authed(creds(), 'gmail.check', {}, 180000)
 /** Asks the brain to email a 6-digit code that resets this device's PIN. */
 export function pinResetCode() { return authed(creds(), 'pin.resetCode', {}); }
 export function pinVerifyCode(code) { return authed(creds(), 'pin.verifyCode', { code }); }
+
+/* ---------------------------------------------------------------- Claude */
+// Step 8. Requests live on the brain's Claude tab, which only the brain
+// writes. Each answer here is applied right away, so the screen doesn't
+// wait for the next sync.
+
+async function claudeCall(action, body, timeoutMs) {
+  const r = await authed(creds(), action, body, timeoutMs);
+  if (r.request) await store.applyServer({ Claude: [r.request] });
+  return r;
+}
+
+/** body: { kind: 'Summarize', interactionId } or { kind: 'Brief me', contactId }, and again, note to ask again. */
+export function claudeAsk(body) { return claudeCall('claude.ask', body, 60000); }
+export function claudeCancel(id) { return claudeCall('claude.cancel', { id }); }
+/** The request as text, for the Claude app. Gmail is read for it, so it can take a few seconds. */
+export function claudePrompt(id) { return authed(creds(), 'claude.prompt', { id }, 90000); }
+/** The answer you copied from the Claude app. */
+export function claudePaste(id, text) { return claudeCall('claude.paste', { id, text }, 60000); }
+
+/**
+ * Tells the brain you reviewed a request (it clears its copy of the emails).
+ * Offline, it's remembered here and sent after the next sync.
+ */
+export async function claudeFinish(id, added) {
+  try {
+    return await claudeCall('claude.finish', { id, added });
+  } catch (err) {
+    if (err.code !== 'offline' && err.code !== 'busy') throw err;
+    const later = Object.assign({}, store.meta('claudeDone') || {});
+    later[id] = { added, at: new Date().toISOString() };
+    await store.setMeta({ claudeDone: later });
+    return null;
+  }
+}
+
+async function flushClaudeFinishes() {
+  const waiting = store.meta('claudeDone') || {};
+  const ids = Object.keys(waiting);
+  if (!ids.length) return;
+  const left = Object.assign({}, waiting);
+  for (const id of ids) {
+    try {
+      await claudeCall('claude.finish', { id, added: waiting[id].added });
+      delete left[id];
+    } catch (err) {
+      if (err.code === 'offline' || err.code === 'busy') break;
+      delete left[id];
+    }
+  }
+  await store.setMeta({ claudeDone: Object.keys(left).length ? left : undefined });
+}
+
+/** A request asked for in the last 10 minutes that hasn't come back yet. */
+function claudeWaiting() {
+  const since = Date.now() - 10 * 60000;
+  for (const r of store.table('Claude').values()) {
+    if ((r.status === 'Waiting' || r.status === 'Working') && Date.parse(r.requestedAt || '') > since) return true;
+  }
+  return false;
+}
 
 /** True if the brain is at least this version, like '1.2.0'. False if it hasn't said yet. */
 export function brainAtLeast(want) {

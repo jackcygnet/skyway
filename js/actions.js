@@ -1,10 +1,11 @@
 // Skyway app · changes more than one screen makes: finishing tasks, event
 // mode, "not the same person", adding someone to an event, snoozing or
-// skipping a check-in, the review queue, email filters, reply status.
+// skipping a check-in, the review queue, email filters, reply status, and
+// adding what you chose from Claude's suggestions.
 
 import * as store from './store.js';
 import * as model from './model.js';
-import { nowIso, todayYmd, addDays, addCadence, mailboxKey, emailDomain } from './util.js';
+import { nowIso, todayYmd, addDays, addCadence, mailboxKey, emailDomain, newId, parseYmd } from './util.js';
 
 export const SNOOZE_DAYS = 14;
 
@@ -229,4 +230,54 @@ export async function removeFilter(filterId) {
 export async function allowSender(email, name) {
   const v = String(email || '').trim().toLowerCase();
   await store.saveMany([{ t: 'Filters', r: { kind: 'Always allow', value: v, note: name || '' } }].concat(dropIgnoreRules(v)));
+}
+
+/* ---------------------------------------------------------------- Claude */
+
+/**
+ * When a suggested date starts, as an ISO time. A date with no time becomes
+ * an all-day event (midnight to midnight), which gets no briefing email
+ * until you set its time.
+ */
+export function claudeEventTimes(ymd, hhmm) {
+  const p = parseYmd(ymd);
+  if (!p) return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || ''));
+  if (m) return { startAt: new Date(p.y, p.m - 1, p.d, Number(m[1]), Number(m[2])).toISOString(), endAt: '' };
+  return { startAt: new Date(p.y, p.m - 1, p.d).toISOString(), endAt: new Date(p.y, p.m - 1, p.d + 1).toISOString() };
+}
+
+/**
+ * The changes for what you chose from Claude's answer, saved together: the
+ * summary on the email (aiSummary), tasks, and dates as events with the
+ * person on them. choice: { summary, tasks: [{ title, owner, due, why }],
+ * dates: [{ name, date, time, why }] }. Returns { items, added } for the brain.
+ */
+export function claudeItems(req, choice) {
+  const items = [];
+  const added = { summary: false, tasks: 0, dates: 0 };
+  const summary = String(choice.summary || '').trim();
+  if (summary && req.kind === 'Summarize' && model.getLive('Interactions', req.interactionId)) {
+    items.push({ t: 'Interactions', r: { id: req.interactionId, aiSummary: summary } });
+    added.summary = true;
+  }
+  (choice.tasks || []).forEach((t) => {
+    const title = String(t.title || '').trim();
+    if (!title) return;
+    items.push({ t: 'Tasks', r: {
+      contactId: req.contactId, title, owner: t.owner === 'Them' ? 'Them' : 'Me', dueAt: parseYmd(t.due) ? t.due : '',
+      status: 'Open', source: 'Claude', interactionId: req.interactionId || '', notes: String(t.why || '').trim()
+    } });
+    added.tasks++;
+  });
+  (choice.dates || []).forEach((d) => {
+    const times = claudeEventTimes(d.date, d.time);
+    const name = String(d.name || '').trim();
+    if (!times || !name) return;
+    const id = newId('evt');
+    items.push({ t: 'Events', r: Object.assign({ id, name, source: 'Claude', notes: String(d.why || '').trim() }, times) });
+    items.push({ t: 'Attendance', r: { eventId: id, contactId: req.contactId } });
+    added.dates++;
+  });
+  return { items, added };
 }

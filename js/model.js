@@ -5,7 +5,7 @@
 import * as store from './store.js';
 import {
   parseCadence, addCadence, ymdOf, todayYmd, addDays, daysBetween, fmtDate, fmtDay,
-  lastNameKey, normalizeEmail, parseYmd, mailboxKey, emailDomain
+  lastNameKey, normalizeEmail, parseYmd, mailboxKey, emailDomain, plural, fmtTime
 } from './util.js';
 
 const cache = new Map();
@@ -37,6 +37,7 @@ export const DEFAULTS = {
   briefingHour: '7', largeEventSize: '9', recurringEventsCount: 'FALSE', skipBulk: 'TRUE',
   overrideLabel: 'Skyway', lockMinutes: '5', healthQuietDays: '2', weeklyBackup: 'TRUE', brainUrl: '', appUrl: '',
   notDuplicates: '', gmailOn: 'TRUE', myAddresses: '', historyYears: '2',
+  claudeOn: 'FALSE', claudeModel: 'sonnet', claudeOffer: 'TRUE',
   replyWords: 'let me know; can you; could you; would you; are you free; are you available; when works; what works; does that work; your thoughts; what do you think; please send; please confirm; please reply; get back to me; hear back'
 };
 
@@ -449,7 +450,8 @@ export function reviewCounts() {
     const senders = reviewSenders().length;
     const unsure = unsureEmails().length;
     const dupes = duplicatePairs().length;
-    return { senders, unsure, dupes, total: senders + unsure + dupes };
+    const claude = claudeReady().length;
+    return { senders, unsure, dupes, claude, total: senders + unsure + dupes + claude };
   });
 }
 
@@ -582,7 +584,113 @@ export function pastPreview(c, items) {
   return { last, moves, due, overdue: !!(due && due < todayYmd()) };
 }
 
+/* ---------------------------------------------------------------- Claude */
+// Step 8: summaries, briefings and suggested tasks you asked Claude for. The
+// brain keeps each request on its Claude tab; nothing is added to Skyway
+// until you choose it.
+
+export function claudeOn() { return settingBool('claudeOn'); }
+
+/** An email Skyway read itself (Gmail or St. Thomas), so the brain can find the whole thread again. */
+export function canSummarize(i) {
+  return !!i && i.type === 'Email' && (i.source === 'Gmail' || i.source === 'Outlook') && !!(i.threadId || i.externalId);
+}
+
+/** A request's status here: one you reviewed while offline counts as finished. */
+export function claudeStatusOf(r) {
+  if (!r) return '';
+  const done = (store.meta('claudeDone') || {})[r.id];
+  if (done && r.status === 'Ready') return done.added && Object.keys(done.added).some((k) => done.added[k]) ? 'Done' : 'Skipped';
+  return r.status || 'Waiting';
+}
+
+export function claudeOpen(r) { return ['Waiting', 'Working'].includes(claudeStatusOf(r)); }
+
+export function claudeRequests() {
+  return memo('claude', () => live('Claude').slice()
+    .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || ''))));
+}
+
+function claudeIndex() {
+  return memo('claude-index', () => {
+    const byEmail = new Map();
+    const byPerson = new Map();
+    claudeRequests().forEach((r) => {
+      if (r.kind === 'Summarize' && r.interactionId && !byEmail.has(r.interactionId)) byEmail.set(r.interactionId, r);
+      if (r.kind === 'Brief me' && r.contactId && !byPerson.has(r.contactId)) byPerson.set(r.contactId, r);
+    });
+    return { byEmail, byPerson };
+  });
+}
+
+/** The newest request about an email. */
+export function claudeForEmail(interactionId) { return claudeIndex().byEmail.get(interactionId) || null; }
+
+/** The newest briefing about a person. */
+export function claudeBriefing(contactId) { return claudeIndex().byPerson.get(contactId) || null; }
+
+/** Answers waiting for you to review, newest first. */
+export function claudeReady() {
+  return memo('claude-ready', () => claudeRequests().filter((r) => claudeStatusOf(r) === 'Ready' && getLive('Contacts', r.contactId)));
+}
+
+/** Claude's suggestions in a request: { tasks, dates, points }. */
+export function claudeSuggestions(r) {
+  let s = {};
+  try { s = JSON.parse((r && r.suggestions) || '{}') || {}; } catch (err) { s = {}; }
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object' || typeof x === 'string') : []);
+  return { tasks: list(s.tasks), dates: list(s.dates), points: list(s.points).map(String) };
+}
+
+/** "A summary, 2 tasks and 1 date" */
+export function claudeWhat(r) {
+  const s = claudeSuggestions(r);
+  const parts = [];
+  if (String((r && r.summary) || '').trim()) parts.push(r.kind === 'Brief me' ? 'a briefing' : 'a summary');
+  if (s.tasks.length) parts.push(plural(s.tasks.length, 'task'));
+  if (s.dates.length) parts.push(plural(s.dates.length, 'date'));
+  if (!parts.length) return 'Nothing to add';
+  const text = parts.length < 2 ? parts[0] : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * How your desktop last reported, as of this device's last sync: on means
+ * Claude summaries are on; online, that the desktop had checked in within
+ * a few minutes of that sync; ready, that Claude Code was ready there too.
+ */
+export function claudeDesktop() {
+  const d = store.meta('claude') || {};
+  const seen = Date.parse(d.seenAt || '');
+  const at = Date.parse(store.meta('claudeAt') || '') || Date.now();
+  const online = !isNaN(seen) && at - seen < 4 * 60000;
+  return {
+    on: claudeOn(), known: !!store.meta('claude'), seenAt: d.seenAt || '', everSeen: !isNaN(seen), online,
+    ready: online && !!d.ready, version: d.version || '', problem: d.problem || '', model: d.model || setting('claudeModel')
+  };
+}
+
+/** Requests Claude answered this month. Each counts toward your Claude plan's usage. */
+export function claudeThisMonth() {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  return live('Claude').filter((r) => ['Ready', 'Done', 'Skipped'].includes(r.status) &&
+    Date.parse(r.finishedAt || r.requestedAt || '') >= start).length;
+}
+
 /* ------------------------------------------------------------------- misc */
+
+/** Starts at midnight and lasts a day or more: an all-day event, the brain's rule too. */
+export function isAllDay(e) {
+  const s = new Date(e && e.startAt || '');
+  const end = Date.parse(e && e.endAt || '');
+  return !isNaN(s.getTime()) && s.getHours() === 0 && s.getMinutes() === 0 && !isNaN(end) && end - s.getTime() >= 23 * 3600000;
+}
+
+/** "9:30 AM", or "All day". */
+export function eventTime(e) {
+  return isAllDay(e) ? 'All day' : fmtTime(e && e.startAt);
+}
 
 export function healthRows() {
   return live('Health').slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));

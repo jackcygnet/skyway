@@ -58,7 +58,7 @@ function waitingList() {
   </section>`;
 }
 
-const PART_NAMES = { reminders: 'Reminder emails', collector: 'Desktop collector', gmail: 'Gmail check' };
+const PART_NAMES = { reminders: 'Reminder emails', collector: 'Desktop collector', gmail: 'Gmail check', claude: 'Claude on your desktop' };
 
 /**
  * A part of Skyway that reports in (the reminder timer, later the desktop
@@ -70,16 +70,19 @@ export function healthPart(r) {
   const last = r.lastCheckInAt ? Date.parse(r.lastCheckInAt) : 0;
   const days = last ? (Date.now() - last) / 86400000 : Infinity;
   const resting = (r.id === 'reminders' && (!model.settingBool('remindersOn') || !model.setting('reminderAddress'))) ||
-    (r.id === 'gmail' && !model.settingBool('gmailOn')) || (r.id === 'collector' && !model.settingBool('outlookOn'));
+    (r.id === 'gmail' && !model.settingBool('gmailOn')) || (r.id === 'collector' && !model.settingBool('outlookOn')) ||
+    (r.id === 'claude' && !model.settingBool('claudeOn'));
   const name = PART_NAMES[r.id] || r.id;
   const when = last ? fmtAgo(r.lastCheckInAt) : '';
   if (resting && r.id === 'gmail') return { ok: true, idle: true, name, detail: 'Off. Turn it on in Settings, under Email.', when };
   if (resting && r.id === 'collector') return { ok: true, idle: true, name, detail: 'Paused. Turn it on in Settings, under Desktop collector.', when };
+  if (resting && r.id === 'claude') return { ok: true, idle: true, name, detail: 'Off. Turn it on in Settings, under Claude and recordings.', when };
   if (resting) return { ok: true, idle: true, name, detail: model.settingBool('remindersOn') ? 'No address yet, so nothing is sent' : 'Paused', when };
   if (days > quietDays) {
     return { ok: false, name, when, detail: 'Hasn’t checked in for ' + plural(Math.floor(days), 'day') + '. ' +
       (r.id === 'reminders' || r.id === 'gmail' ? 'In the Sheet, choose Skyway > Check setup.' :
-        (r.id === 'collector' ? 'Check that the desktop is on and classic Outlook is open.' : 'Check that it’s running.')) };
+        (r.id === 'collector' ? 'Check that the desktop is on and classic Outlook is open.' :
+          (r.id === 'claude' ? 'Check that the desktop is on.' : 'Check that it’s running.'))) };
   }
   return { ok: r.status === 'OK', name, detail: r.status === 'OK' ? (r.details || 'OK') : (r.lastError || r.status), when };
 }

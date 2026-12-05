@@ -10,6 +10,7 @@ import { ui, toast } from '../main.js';
 import { h, fmtDate, fmtAgo, plural, firstName, matchesQuery, safeUrl, validEmail, emailDomain, SHARED_MAIL_DOMAINS, sourceLabel } from '../util.js';
 import { icon } from '../icons.js';
 import { avatar, topHead, subHead, empty, chip } from './parts.js';
+import { reviewCard as claudeCard } from './claude.js';
 
 /* --------------------------------------------------------- Gmail status */
 // What the brain says about Gmail: whether it's reading, its last check,
@@ -203,7 +204,8 @@ export const reviewView = {
     const senders = model.reviewSenders();
     const unsure = model.unsureEmails();
     const dupes = model.duplicatePairs();
-    const none = !senders.length && !unsure.length && !dupes.length;
+    const claude = model.claudeReady();
+    const none = !senders.length && !unsure.length && !dupes.length && !claude.length;
     const canCheck = sync.brainAtLeast('1.3.0') && model.settingBool('gmailOn');
     // On a phone the button is just an icon, so the title has room.
     const actionsEl = !canCheck ? '' : desktop ?
@@ -215,6 +217,7 @@ export const reviewView = {
       ${skippedStrip()}
       ${gmailNote()}
       ${none ? h`<div class="card">${empty('All caught up', 'New people show up here as Skyway reads your email and calendar. Nothing is added to your contacts until you say so.')}</div>` : ''}
+      ${section('From Claude', claude.length, claude.map(claudeCard))}
       ${section('New senders', senders.length, senders.map(senderCard))}
       ${section('Reply needed?', unsure.length, unsure.slice(0, 30).map(unsureCard))}
       ${section('Possible duplicates', dupes.length, dupes.map(dupeCard))}
@@ -445,6 +448,7 @@ export const filtersView = {
 export function reviewSummary(long) {
   const n = model.reviewCounts();
   const parts = [];
+  if (n.claude) parts.push(long ? plural(n.claude, 'answer') + ' from Claude to review' : n.claude + ' from Claude');
   if (n.senders) parts.push(plural(n.senders, 'new sender'));
   if (n.unsure) parts.push(long ? plural(n.unsure, 'email') + ' that may need a reply' : plural(n.unsure, 'email') + ' to sort');
   if (n.dupes) parts.push(long ? plural(n.dupes, 'possible duplicate') : plural(n.dupes, 'duplicate'));

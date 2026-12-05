@@ -13,6 +13,7 @@ import { icon, typeIcon } from '../icons.js';
 import * as actions from '../actions.js';
 import { avatar, chip, personRow, empty, subHead, peopleCount } from './parts.js';
 import { skipAllPast } from './pastHistory.js';
+import { emailClaudeBlock, emailClaudeLink, briefSection, claudeActs, claudeSubmit, claudeInput } from './claude.js';
 
 /* ---------------------------------------------------------------- list */
 
@@ -153,10 +154,12 @@ function historyEntry(i, c) {
       ${others.length ? h`<p class="with">With ${others.map((o, n) => h`${n ? ', ' : ''}<a href="#/people/${o.id}">${o.name}</a>`)}</p>` : ''}
       ${i.summary ? h`<p class="text">${i.summary}</p>` : ''}
       ${i.notes ? h`<p class="text">${i.notes}</p>` : ''}
+      ${emailClaudeBlock(i)}
       <div class="entry-foot">
         ${i.replyStatus && i.replyStatus !== 'Unsure' ? chip(i.replyStatus, i.replyStatus === 'Reply owed' && model.replyOwedShows(i) ? 'late' : 'quiet') : ''}
         ${i.countsAsCheckIn === false && i.replyStatus !== 'Reply owed' && i.replyStatus !== 'Unsure' ? chip('Not a check-in', 'quiet') : ''}
         ${replyButtons(i)}
+        ${emailClaudeLink(i)}
         ${link ? h`<a class="ext" href="${link}" target="_blank" rel="noopener">Open ${i.type === 'Email' ? 'email' : (i.source === 'Calendar' ? 'meeting link' : 'link')}${icon('external', 14)}</a>` : ''}
         ${copyButton(i)}
         <a class="ext" href="#/log?iid=${i.id}">${i.source === 'Calendar' && !i.notes ? 'Add notes' : 'Edit'}</a>
@@ -392,6 +395,7 @@ function phonePage(c) {
     </div>
     ${duplicateNote(c)}
     ${actionButtons(c, false)}
+    ${briefSection(c)}
     ${pastCard(c)}
     ${checkInCard(c)}
     ${tasksCard(c)}
@@ -416,6 +420,7 @@ function desktopDetail(c) {
     </div>
     ${duplicateNote(c)}
     ${actionButtons(c, true)}
+    ${briefSection(c)}
     <div class="grid2 detail-grid">
       <div class="stack">${historySection(c)}</div>
       <aside class="stack">
@@ -432,7 +437,7 @@ function desktopDetail(c) {
 
 /* --------------------------------------------------------------- views */
 
-const sharedActs = {
+const sharedActs = Object.assign({}, claudeActs, {
   'task-done': async (el) => {
     const t = await actions.completeTask(el.dataset.id);
     if (t) toast('Done: ' + (t.title || 'task'));
@@ -488,7 +493,7 @@ const sharedActs = {
     toast(el.dataset.status === 'Reply owed' ? 'Marked reply owed.' : 'Marked no reply needed. It counts as a check-in.',
       { action: { label: 'Undo', fn: () => actions.undoReplyStatus(undo) } });
   }
-};
+});
 
 export const peopleView = {
   id: 'people', chrome: 'tabs', navKey: 'people', live: true,
@@ -509,6 +514,7 @@ export const peopleView = {
     </div>`;
   },
   input(el) {
+    claudeInput(el);
     if (el.name !== 'q') return;
     list.q = el.value.trim();
     const box = document.getElementById('people-rows');
@@ -521,6 +527,7 @@ export const peopleView = {
       if (first) first.click();
     }
   },
+  submit: (form) => claudeSubmit(form),
   act: Object.assign({
     filter(el) {
       list.f = el.dataset.f;
@@ -539,6 +546,8 @@ export const contactView = {
     const c = model.getLive('Contacts', route.parts[1]);
     return c ? phonePage(c) : missing('#/people');
   },
+  input: (el) => claudeInput(el),
+  submit: (form) => claudeSubmit(form),
   act: sharedActs
 };
 

@@ -6,7 +6,8 @@ import { nowIso, newId } from './util.js';
 
 export const PUSH_TABLES = ['Organizations', 'Contacts', 'Affiliations', 'Events', 'Attendance',
   'Interactions', 'Tasks', 'Reminders', 'ReviewQueue', 'PastHistory', 'Filters', 'Settings'];
-export const TABLES = PUSH_TABLES.concat(['Health']);
+// Claude (step 8) and Health come only from the brain; the app never writes them.
+export const TABLES = PUSH_TABLES.concat(['Claude', 'Health']);
 export const PREFIX = {
   Contacts: 'con', Organizations: 'org', Affiliations: 'aff', Events: 'evt', Attendance: 'att',
   Interactions: 'int', Tasks: 'tsk', Reminders: 'rem', ReviewQueue: 'rvq', PastHistory: 'pst', Filters: 'flt'

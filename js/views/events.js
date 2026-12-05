@@ -13,12 +13,12 @@ import {
 } from './parts.js';
 
 function whenLine(e) {
-  return [fmtLongDay(e.startAt), fmtTime(e.startAt), e.location].filter(Boolean).join(' · ');
+  return [fmtLongDay(e.startAt), model.eventTime(e), e.location].filter(Boolean).join(' · ');
 }
 
 function eventRow(e) {
   const n = model.eventPeople(e.id).length;
-  const bits = [fmtDay(e.startAt).split(',')[0], fmtTime(e.startAt), e.location, n ? peopleCount(n) : ''].filter(Boolean);
+  const bits = [fmtDay(e.startAt).split(',')[0], model.eventTime(e), e.location, n ? peopleCount(n) : ''].filter(Boolean);
   return h`<a class="row link" href="#/events/${e.id}">${dateBadge(e.startAt)}
     <span class="main"><b>${e.name || 'Untitled event'}</b><small>${bits.join(' · ')}</small></span>
     <span class="chev">${icon('chevronRight', 18)}</span></a>`;
@@ -63,7 +63,7 @@ function eventModeCard() {
     <p class="card-body muted">Everyone you add or log until you end event mode is tagged to it. It ends by itself after 12 hours.</p>
     <div class="list">
       ${now.map((e) => h`<button class="row link" data-act="start-mode" data-id="${e.id}">${dateBadge(e.startAt)}
-        <span class="main"><b>${e.name}</b><small>${[fmtTime(e.startAt), e.location].filter(Boolean).join(' · ')}</small></span>
+        <span class="main"><b>${e.name}</b><small>${[model.eventTime(e), e.location].filter(Boolean).join(' · ')}</small></span>
         <span class="btn small">Start</span></button>`)}
       <a class="row link" href="#/events/new?mode=1"><span class="avatar add">${icon('plus', 18)}</span>
         <span class="main"><b>${now.length ? 'Somewhere else' : 'Name this event'}</b><small>Makes a new event, then starts event mode</small></span>

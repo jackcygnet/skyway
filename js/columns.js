@@ -53,6 +53,12 @@ export const SHEET_TABS = [
     ['subject', 'text'], ['summary', 'long'], ['countsAsCheckIn', 'bool'], ['externalId', 'text'], ['threadId', 'text'], ['link', 'text'],
     ['status', 'enum'], ['deleted', 'bool'], ['createdAt', 'datetime'], ['updatedAt', 'datetime'], ['rev', 'number']
   ]],
+  ['Claude', [
+    ['id', 'id'], ['kind', 'enum'], ['contactId', 'ref'], ['interactionId', 'ref'], ['status', 'enum'], ['requestedAt', 'datetime'],
+    ['startedAt', 'datetime'], ['finishedAt', 'datetime'], ['runner', 'text'], ['model', 'text'], ['note', 'long'], ['summary', 'long'],
+    ['suggestions', 'long'], ['added', 'text'], ['sourceText', 'long'], ['error', 'long'], ['attempts', 'number'], ['deleted', 'bool'],
+    ['createdAt', 'datetime'], ['updatedAt', 'datetime'], ['rev', 'number']
+  ]],
   ['Filters', [
     ['id', 'id'], ['kind', 'enum'], ['value', 'text'], ['note', 'text'], ['deleted', 'bool'], ['createdAt', 'datetime'],
     ['updatedAt', 'datetime'], ['rev', 'number']
@@ -74,5 +80,5 @@ export const SETTING_KEYS = [
   'recurringEventsCount', 'gmailOn', 'skipBulk', 'overrideLabel', 'replyWords',
   'myAddresses', 'outlookOn', 'directOnly', 'calendarNames', 'emailCopies',
   'lockMinutes', 'healthQuietDays', 'weeklyBackup', 'brainUrl', 'appUrl',
-  'notDuplicates'
+  'notDuplicates', 'claudeOn', 'claudeModel', 'claudeOffer'
 ];

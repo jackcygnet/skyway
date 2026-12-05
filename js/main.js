@@ -21,6 +21,7 @@ import moreView from './views/more.js';
 import dashboardView from './views/dashboard.js';
 import { settingsView, addDeviceView, changePinView, recoveryView, collectorConnectView } from './views/settings.js';
 import syncView from './views/syncView.js';
+import { claudeView, claudeCopyView, claudeSettingsView } from './views/claude.js';
 import { connectView, pinSetupView, recoveryShowView, lockView, resetView, firstSyncView, disconnectedView } from './views/onboarding.js';
 
 const appEl = document.getElementById('app');
@@ -98,8 +99,10 @@ function resolve(route) {
       if (b === 'collector') return collectorConnectView;
       if (b === 'pin') return changePinView;
       if (b === 'recovery') return recoveryView;
+      if (b === 'claude') return claudeSettingsView;
       return settingsView;
     case 'sync': return syncView;
+    case 'claude': return c === 'copy' ? claudeCopyView : claudeView;
     default: return today;
   }
 }
